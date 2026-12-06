@@ -1,0 +1,16 @@
+(;GM[1]FF[4]CA[UTF-8]SZ[9]GN[Atari ve taş alma]PL[B]AW[ee]AB[de][ed][fe]TR[ef]AGST[anlatim]N[Atari]C[Beyaz taşın dört nefesinden üçü siyah taşlarla kapanmış. Tek nefesi kaldı (üçgenli nokta). Bir taşın ya da grubun tek nefesi kalınca buna atari denir.]
+;AGST[soru]N[Taşı al]C[Siyah oynar. Beyaz taşı tahtadan al.]
+(;B[ef]TE[1]C[Doğru! Son nefesi kapattın; beyaz taş alındı.]
+;W[cc]AGST[izlet]N[Nefesleri tek tek kapatmak]C[Beyaz yeni bir taş koydu; dört nefesi var. Siyahın nefesleri nasıl kapattığını izle.]
+;B[dc]C[Siyah bir nefesi kapattı: üç nefes kaldı.]
+;W[gg]
+;B[cd]C[İki nefes kaldı.]
+;W[gc]
+;B[bc]C[Tek nefes kaldı: beyaz atari'de!]
+;W[ge]AGST[soru]N[Yakala]C[Beyaz başka yere oynadı. Siyah oynar: beyaz taşı al.]
+(;B[cb]TE[1]C[Doğru! Beyaz taş alındı.]
+;W[hh]AGST[serbest]N[Serbest oyun]C[Şimdi sıra sende: siyah ve beyaz sırayla oynar. Beyaz taşları atariye düşürüp almayı dene.])
+(;B[bb]BM[1]C[Bu nokta beyazın nefesi değil.]
+;W[cb]C[Beyaz kaçtı: artık iki nefesi var.]))
+(;B[ff]BM[1]C[Bu nokta beyazın nefesi değil.]
+;W[ef]C[Beyaz kaçtı: artık iki nefesi var.]))
