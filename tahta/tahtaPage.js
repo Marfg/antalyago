@@ -1,14 +1,17 @@
 /**
- * tahta/tahtaPage.js — Tahta sayfası (Kademe 1).
+ * tahta/tahtaPage.js — SGF Editörü sayfası.
  *
- * Boş tahta aç (9/13/19), taş diz (AB/AW/AE), hamle oyna, varyasyonları hamle
- * ağacında izle, SGF yükle / yapıştır / sürükle-bırak, oynat ve indir.
- * İşaretler ve yorumlar bu kademede yalnızca gösterilir.
+ * Kademe 1: boş tahta aç (9/13/19), taş diz (AB/AW/AE), hamle oyna,
+ * varyasyonları hamle ağacında izle, SGF yükle / yapıştır / sürükle-bırak,
+ * oynat ve indir.
+ * Kademe 2: işaret araçları (TR/SQ/CR/MA/LB/AR/LN), yorum ve konum adı
+ * yazma, oyun bilgisi, tarayıcıda otomatik kayıt, ders pozisyonları kütüphanesi.
  */
 
-import { GameTree, moveOf, decodeSGFBytes, stringifySGF, SgfError } from '../core/gameTree.js?v=2026-12-06.tahta';
-import { BoardView, coordLabel } from './boardView.js?v=2026-12-06.tahta';
-import { TreeView } from './treeView.js?v=2026-12-06.tahta';
+import { GameTree, moveOf, decodeSGFBytes, stringifySGF, SgfError } from '../core/gameTree.js?v=2026-12-07.k2';
+import { BoardView, coordLabel } from './boardView.js?v=2026-12-07.k2';
+import { TreeView } from './treeView.js?v=2026-12-07.k2';
+import { LIBRARY } from './library.js?v=2026-12-07.k2';
 
 const $ = id => document.getElementById(id);
 const COLOR_TR = { black: 'Siyah', white: 'Beyaz' };
@@ -19,6 +22,10 @@ const ERROR_TR = {
   OUT_OF_BOUNDS: 'Tahta dışında.',
 };
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const SHAPE_TOOLS = new Set(['triangle', 'square', 'circle', 'cross']);
+const LINE_TOOLS = new Set(['arrow', 'line']);
+const AUTOSAVE_KEY = 'antalyago-sgf-editor';
+const AUTOSAVE_MAX = 2_500_000; // karakter; localStorage kotasının güvenli yarısı
 
 const state = {
   games: [],
@@ -26,12 +33,15 @@ const state = {
   tree: null,
   current: null,
   pref: new WeakMap(),   // düğüm → ileri giderken seçilecek çocuk
-  mode: 'play',          // 'play' (sırayla) | 'setup' (taş dizme)
-  tool: 'play',          // 'play' | 'black' | 'white' | 'erase'
+  mode: 'play',          // 'play' (sırayla) | 'setup' (taş dizme) | 'mark' (işaret)
+  tool: 'play',          // play | black | white | erase | triangle | square | circle | cross | letter | number | arrow | line
+  pending: null,         // ok/çizgi aracında seçilen başlangıç noktası
   newSize: 19,
   numbers: false,
   variations: true,
-  dirty: false,
+  dirty: false,          // SGF olarak indirilmemiş değişiklik var
+  autosaveOk: true,      // son otomatik kayıt başarılı mı
+  ready: false,          // başlangıç yüklemesi bitti mi (öncesinde otomatik kayıt yazılmaz)
   fileName: '',
   timer: 0,
 };
@@ -75,7 +85,7 @@ function selectGame(i) {
 function newBoard(size) {
   if (!confirmDiscard()) return;
   setGames([GameTree.empty(size)]);
-  message(`${size}×${size} boş tahta hazır. Hamle modunda sırayla oyna, Diz modunda pozisyon kur.`);
+  message(`${size}×${size} boş tahta hazır. Sırayla oyna ya da Siyah / Beyaz araçlarıyla pozisyon diz.`);
 }
 
 function loadText(text, fileName = '') {
@@ -104,15 +114,19 @@ async function loadFile(file) {
 async function loadFromQuery() {
   const raw = new URLSearchParams(location.search).get('sgf');
   if (!raw) return false;
-  // Yalnızca aynı sitedeki göreli .sgf yolları (dış adres ya da üst dizin yok).
+  return loadFromPath(raw, raw.split('/').pop());
+}
+
+/** Aynı sitedeki göreli bir .sgf yolunu açar (dış adres ya da üst dizin yok). */
+async function loadFromPath(raw, fileName) {
   if (!/\.sgf$/i.test(raw) || /^[a-z]+:|^\/\/|\.\.|\\/i.test(raw)) {
-    message('Bağlantıdaki SGF yolu geçersiz.', 'danger');
+    message('SGF yolu geçersiz.', 'danger');
     return false;
   }
   try {
     const res = await fetch(encodeURI(raw));
     if (!res.ok) throw new Error(String(res.status));
-    return loadText(decodeSGFBytes(await res.arrayBuffer()), raw.split('/').pop());
+    return loadText(decodeSGFBytes(await res.arrayBuffer()), fileName);
   } catch (e) {
     message(`SGF indirilemedi (${e.message}).`, 'danger');
     return false;
@@ -128,7 +142,7 @@ function countNodes(root) {
 
 function confirmDiscard() {
   if (!state.dirty) return true;
-  return window.confirm('Kaydedilmemiş değişiklikler var. SGF indirmeden devam edersen kaybolacak. Devam edilsin mi?');
+  return window.confirm('SGF olarak indirmediğin değişiklikler var. Devam edersen tarayıcıdaki kayıt da yenisiyle değişecek ve bu çalışma kaybolacak. Devam edilsin mi?');
 }
 
 function save() {
@@ -230,13 +244,113 @@ function edited(node, structure = true) {
   state.dirty = true;
   if (structure) treeView.setTree(state.tree);
   goTo(node);
+  scheduleAutosave();
+}
+
+// ── Otomatik kayıt (tarayıcı) ─────────────────────────────────────
+
+let autosaveTimer = 0;
+
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(autosave, 500);
+}
+
+function pathOf(node) {
+  const path = [];
+  for (let n = node; n.parent; n = n.parent) path.push(n.parent.children.indexOf(n));
+  return path.reverse();
+}
+
+function autosave() {
+  clearTimeout(autosaveTimer);
+  if (!state.tree) return;
+  let text;
+  try {
+    text = stringifySGF(state.games.map(g => { g.toSGF(); return g.root; }));
+  } catch { return; }
+  const wasOk = state.autosaveOk;
+  if (text.length > AUTOSAVE_MAX) {
+    state.autosaveOk = false;
+  } else {
+    try {
+      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({
+        v: 1, sgf: text, fileName: state.fileName, gameIndex: state.gameIndex, path: pathOf(state.current), dirty: state.dirty, savedAt: Date.now(),
+      }));
+      state.autosaveOk = true;
+    } catch {
+      state.autosaveOk = false;
+    }
+  }
+  if (wasOk && !state.autosaveOk) {
+    message('Bu dosya tarayıcıya otomatik kaydedilemeyecek kadar büyük. Değişikliklerini kaybetmemek için SGF indir.', 'warning');
+  }
+}
+
+/** Son çalışmayı geri yükler. @returns {boolean} */
+function restoreAutosave() {
+  let data;
+  try { data = JSON.parse(localStorage.getItem(AUTOSAVE_KEY) ?? 'null'); } catch { data = null; }
+  if (!data?.sgf) return false;
+  let games;
+  try { games = GameTree.fromSGF(data.sgf); } catch { return false; }
+  setGames(games, data.fileName || '');
+  if (data.gameIndex > 0 && data.gameIndex < games.length) {
+    $('tb-game').value = String(data.gameIndex);
+    selectGame(data.gameIndex);
+  }
+  state.dirty = Boolean(data.dirty);
+  let node = state.tree.root;
+  for (const i of data.path ?? []) {
+    if (!node.children[i]) break;
+    node = node.children[i];
+  }
+  goTo(node);
+  const when = new Date(data.savedAt || Date.now()).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+  message(`Son çalışman geri yüklendi (${when}). Boş tahta için "Yeni tahta"ya bas.`, 'success');
+  return true;
 }
 
 const OPPOSITE = { black: 'white', white: 'black', erase: 'erase' };
 
+function onMarkPoint(x, y) {
+  const tree = state.tree;
+  const node = state.current;
+  const tool = state.tool;
+  if (SHAPE_TOOLS.has(tool)) {
+    tree.toggleMark(node, tool, x, y);
+  } else if (tool === 'letter' || tool === 'number') {
+    const at = tree.markAt(node, x, y);
+    // Etiketli noktaya tıklamak etiketi siler; boş noktaya sıradakini yazar.
+    tree.setLabel(node, x, y, at?.type === 'label' ? '' : tree.nextLabel(node, tool));
+  } else if (LINE_TOOLS.has(tool)) {
+    if (!state.pending) {
+      state.pending = { x, y };
+      render();
+      return;
+    }
+    const from = state.pending;
+    state.pending = null;
+    if (from.x === x && from.y === y) { render(); return; } // aynı noktaya ikinci tık: vazgeç
+    tree.toggleLine(node, tool, from, { x, y });
+  }
+  edited(node, false);
+}
+
 function onBoardPoint(x, y, { alt = false } = {}) {
   stopAutoplay();
   const tree = state.tree;
+  if (state.mode === 'mark') {
+    if (alt) {
+      // Sağ tık: noktadaki işareti sil.
+      tree.setLabel(state.current, x, y, '');
+      state.pending = null;
+      edited(state.current, false);
+      return;
+    }
+    onMarkPoint(x, y);
+    return;
+  }
   if (state.mode === 'setup') {
     // Sağ tık karşı rengi koyar (CGoban'daki gibi); silgide de siler.
     const tool = alt ? OPPOSITE[state.tool] : state.tool;
@@ -270,13 +384,23 @@ function treeHas(node) {
  */
 function setTool(tool) {
   state.tool = tool;
-  state.mode = tool === 'play' ? 'play' : 'setup';
+  state.pending = null;
+  state.mode = tool === 'play' ? 'play' : ['black', 'white', 'erase'].includes(tool) ? 'setup' : 'mark';
   document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.tool === tool)));
+  const markTail = ' İşaret bu konuma kaydedilir; sağ tık noktadaki işareti siler.';
   const hint = {
     play: 'Sırayla: siyah ve beyaz sırayla oynar, hamleler ağaca kaydedilir.',
     black: 'Siyah diz: her tıklama siyah taş koyar, sıra değişmez. Sağ tık beyaz koyar, aynı taşa tıklamak kaldırır.',
     white: 'Beyaz diz: her tıklama beyaz taş koyar, sıra değişmez. Sağ tık siyah koyar, aynı taşa tıklamak kaldırır.',
     erase: 'Sil: tıkladığın taşı kaldırır.',
+    triangle: `Üçgen: tıkla koy, yeniden tıkla kaldır.${markTail}`,
+    square: `Kare: tıkla koy, yeniden tıkla kaldır.${markTail}`,
+    circle: `Daire: tıkla koy, yeniden tıkla kaldır.${markTail}`,
+    cross: `Çarpı: tıkla koy, yeniden tıkla kaldır.${markTail}`,
+    letter: `Harf: her tıklama sıradaki harfi yazar (A, B, C…). Harfe tıklamak siler.${markTail}`,
+    number: `Sayı: her tıklama sıradaki sayıyı yazar (1, 2, 3…). Sayıya tıklamak siler.${markTail}`,
+    arrow: 'Ok: önce başlangıç, sonra bitiş noktasına tıkla. Aynı oku yeniden çizmek siler. Esc vazgeçer.',
+    line: 'Çizgi: iki noktaya tıkla. Aynı çizgiyi yeniden çizmek siler. Esc vazgeçer.',
   }[tool];
   $('tb-tool-hint').textContent = hint;
   render();
@@ -349,15 +473,19 @@ function render() {
 
   let ghost = null;
   if (state.mode === 'play') ghost = { color: s.nextColor };
-  else ghost = { color: state.tool, replace: true };
+  else if (state.mode === 'setup') ghost = { color: state.tool, replace: true };
+  else if (SHAPE_TOOLS.has(state.tool)) ghost = { mark: state.tool };
+  else if (LINE_TOOLS.has(state.tool)) ghost = { line: state.tool };
+  else ghost = { label: tree.nextLabel(node, state.tool) };
 
   board.render({
     board: s.board,
     lastMove: s.lastMove,
     markers: tree.markersOf(node),
     numbers: state.numbers ? s.numbers : null,
-    variations,
+    variations: state.mode === 'mark' ? [] : variations,
     ghost,
+    pending: state.pending,
   });
 
   // Durum satırı
@@ -372,12 +500,15 @@ function render() {
   if (node.children.length > 1) parts.push(`${node.children.length} devam`);
   $('tb-turnline').textContent = parts.join(' · ');
 
-  // Yorum
+  // Yorum ve konum adı (yazılırken üzerine yazma)
   const { name, comment } = tree.textOf(node);
-  $('tb-comment').hidden = !name && !comment;
-  $('tb-node-name').hidden = !name;
-  $('tb-node-name').textContent = name;
-  $('tb-comment-text').textContent = comment;
+  const nameEl = $('tb-node-name');
+  const commentEl = $('tb-comment-text');
+  for (const [el, value] of [[nameEl, name], [commentEl, comment]]) {
+    if (document.activeElement !== el || el.tbNode !== node) el.value = value;
+    el.tbNode = node;
+  }
+  $('tb-clear-marks').disabled = !tree.hasMarks(node);
 
   // Düğmeler
   $('tb-prev').disabled = !node.parent;
@@ -389,6 +520,8 @@ function render() {
   $('tb-pass').disabled = state.mode !== 'play';
 
   treeView.setCurrent(node);
+  // Konum da kaydedilsin ki sayfa yenilenince aynı hamleye dönülsün.
+  if (state.ready) scheduleAutosave();
 }
 
 function isMainLine(node) {
@@ -447,13 +580,88 @@ $('tb-delete').addEventListener('click', () => {
 $('tb-numbers').addEventListener('change', e => { state.numbers = e.target.checked; render(); });
 $('tb-vars').addEventListener('change', e => { state.variations = e.target.checked; render(); });
 
+// Yorum ve konum adı: yazdıkça düğüme işlenir.
+for (const [id, field] of [['tb-node-name', 'name'], ['tb-comment-text', 'comment']]) {
+  $(id).addEventListener('input', e => {
+    const node = e.target.tbNode ?? state.current;
+    state.tree.setText(node, { [field]: e.target.value });
+    state.dirty = true;
+    treeView.updateFlags(node);
+    scheduleAutosave();
+  });
+}
+
+$('tb-clear-marks').addEventListener('click', () => {
+  state.tree.clearMarks(state.current);
+  state.pending = null;
+  edited(state.current, false);
+});
+
+// Oyun bilgisi
+const INFO_FIELDS = ['title', 'black', 'blackRank', 'white', 'whiteRank', 'komi', 'result', 'date', 'event', 'summary'];
+$('tb-info-open').addEventListener('click', () => {
+  const info = state.tree.info();
+  const form = $('tb-info-dialog').querySelector('form');
+  for (const f of INFO_FIELDS) form.elements[f].value = info[f] ?? '';
+  $('tb-info-dialog').showModal();
+});
+$('tb-info-dialog').addEventListener('close', () => {
+  if ($('tb-info-dialog').returnValue !== 'ok') return;
+  const form = $('tb-info-dialog').querySelector('form');
+  const fields = {};
+  for (const f of INFO_FIELDS) fields[f] = form.elements[f].value;
+  state.tree.setInfo(fields);
+  renderInfo();
+  edited(state.current, false);
+});
+
+// Kütüphane
+function buildLibrary() {
+  const list = $('tb-library-list');
+  list.replaceChildren();
+  for (const group of LIBRARY) {
+    const h = document.createElement('h3');
+    h.textContent = group.group;
+    list.appendChild(h);
+    const ul = document.createElement('ul');
+    for (const item of group.items) {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tb-library-item';
+      const title = document.createElement('span');
+      title.textContent = item.title;
+      const size = document.createElement('span');
+      size.className = 'tb-library-size';
+      size.textContent = `${item.size}×${item.size}`;
+      b.append(title, size);
+      b.addEventListener('click', async () => {
+        $('tb-library').close();
+        await loadFromPath(item.path, `${item.title}.sgf`);
+      });
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+    list.appendChild(ul);
+  }
+}
+$('tb-library-open').addEventListener('click', () => { buildLibrary(); $('tb-library').showModal(); });
+
 document.addEventListener('keydown', e => {
   if (e.target.closest?.('input, textarea, select, dialog') || e.altKey || e.ctrlKey || e.metaKey) return;
   const map = {
     ArrowLeft: back, ArrowRight: forward, Home: toStart, End: toEnd,
     ArrowUp: () => sibling(-1), ArrowDown: () => sibling(1),
   };
-  const toolKeys = { 1: 'play', 2: 'black', 3: 'white', 4: 'erase' };
+  if (e.key === 'Escape' && state.pending) {
+    state.pending = null;
+    render();
+    return;
+  }
+  const toolKeys = {
+    1: 'play', 2: 'black', 3: 'white', 4: 'erase',
+    5: 'triangle', 6: 'square', 7: 'circle', 8: 'cross', 9: 'letter', 0: 'number',
+  };
   if (toolKeys[e.key]) {
     e.preventDefault();
     setTool(toolKeys[e.key]);
@@ -497,14 +705,33 @@ document.addEventListener('paste', e => {
 });
 
 window.addEventListener('beforeunload', e => {
-  if (!state.dirty) return;
+  // Çalışma tarayıcıya kaydedildiyse uyarmaya gerek yok; kaydedilemediyse uyar.
+  if (state.ready && state.dirty) autosave();
+  if (!state.dirty || state.autosaveOk) return;
   e.preventDefault();
   e.returnValue = '';
 });
 
 // ── Başlangıç ─────────────────────────────────────────────────────
 
-setGames([GameTree.empty(19)]);
-setTool('play');
-message('19×19 boş tahta. Boyut seçip "Yeni tahta" de, ya da bir SGF aç, yapıştır veya sürükleyip bırak.');
-loadFromQuery();
+async function start() {
+  setGames([GameTree.empty(19)]);
+  setTool('play');
+  const hasQuery = new URLSearchParams(location.search).has('sgf');
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(AUTOSAVE_KEY) ?? 'null'); } catch { saved = null; }
+
+  if (hasQuery) {
+    // Bağlantıyla gelen dosya, indirilmemiş son çalışmanın üzerine yazmasın.
+    if (saved?.dirty && !window.confirm('Tarayıcıda SGF olarak indirmediğin bir çalışma var. Bağlantıdaki dosya açılırsa o çalışma silinecek. Devam edilsin mi?')) {
+      restoreAutosave();
+    } else {
+      await loadFromQuery();
+    }
+  } else if (!restoreAutosave()) {
+    message('19×19 boş tahta. Boyut seçip "Yeni tahta" de, ya da bir SGF aç, yapıştır, sürükleyip bırak ya da Kütüphane\'den seç.');
+  }
+  state.ready = true;
+}
+
+start();

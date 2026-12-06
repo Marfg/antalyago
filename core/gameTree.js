@@ -16,6 +16,11 @@ import {
 export { decodeSGFBytes, stringifySGF, SgfError } from './sgf.js';
 
 const COLOR_KEY = { black: 'B', white: 'W' };
+const POINT_MARK_KEYS = { triangle: 'TR', square: 'SQ', circle: 'CR', cross: 'MA' };
+const INFO_KEYS = {
+  title: 'GN', event: 'EV', date: 'DT', result: 'RE', komi: 'KM', handicap: 'HA', rules: 'RU', place: 'PC',
+  black: 'PB', white: 'PW', blackRank: 'BR', whiteRank: 'WR', summary: 'GC',
+};
 const other = color => (color === 'black' ? 'white' : 'black');
 const keyOf = (x, y) => `${x},${y}`;
 
@@ -308,5 +313,113 @@ export class GameTree {
   /** Düğümün metin bilgisi: ad (N) ve yorum (C). */
   textOf(node) {
     return { name: node.props.N?.join(' ') ?? '', comment: node.props.C?.join('\n') ?? '' };
+  }
+
+  // ── İşaret ve metin düzenleme (Kademe 2) ─────────────────────────
+  // İşaretler SGF'de düğüme aittir; yeni düğüm açılmaz, konum değişmez.
+
+  /** Noktadaki nokta işaretlerini (TR/SQ/CR/MA) ve etiketi (LB) kaldırır. */
+  _clearPoint(node, x, y) {
+    const p = node.props;
+    for (const key of Object.values(POINT_MARK_KEYS)) {
+      if (!p[key]) continue;
+      const kept = expandPointList(p[key], this.size).filter(q => q.x !== x || q.y !== y).map(q => pointToSgf(q.x, q.y));
+      if (kept.length) p[key] = kept; else delete p[key];
+    }
+    if (p.LB) {
+      const at = pointToSgf(x, y);
+      const kept = p.LB.filter(v => v.slice(0, v.indexOf(':')) !== at);
+      if (kept.length) p.LB = kept; else delete p.LB;
+    }
+  }
+
+  /** Noktadaki işaret: {type, text?} | null */
+  markAt(node, x, y) {
+    const m = this.markersOf(node);
+    const pt = m.points.find(q => q.x === x && q.y === y && q.type !== 'selected');
+    if (pt) return { type: pt.type };
+    const lb = m.labels.find(q => q.x === x && q.y === y);
+    return lb ? { type: 'label', text: lb.text } : null;
+  }
+
+  /**
+   * Üçgen / kare / daire / çarpı işaretini aç-kapa. Aynı türde işaret varsa
+   * kaldırır; başka işaret varsa onun yerine koyar.
+   * @param {'triangle'|'square'|'circle'|'cross'} type
+   * @returns {boolean} işaret kondu mu
+   */
+  toggleMark(node, type, x, y) {
+    const key = POINT_MARK_KEYS[type];
+    if (!key) throw new Error(`Bilinmeyen işaret: ${type}`);
+    const had = this.markAt(node, x, y);
+    this._clearPoint(node, x, y);
+    if (had?.type === type) return false;
+    (node.props[key] ??= []).push(pointToSgf(x, y));
+    return true;
+  }
+
+  /** Noktaya etiket (LB) yazar; text boşsa noktayı temizler. */
+  setLabel(node, x, y, text) {
+    this._clearPoint(node, x, y);
+    const t = String(text ?? '').trim();
+    if (t) (node.props.LB ??= []).push(`${pointToSgf(x, y)}:${t}`);
+  }
+
+  /** Düğümde kullanılmayan ilk harf (A, B, …) ya da sayı (1, 2, …). */
+  nextLabel(node, kind = 'letter') {
+    const used = new Set(this.markersOf(node).labels.map(l => l.text));
+    if (kind === 'number') {
+      for (let i = 1; ; i++) if (!used.has(String(i))) return String(i);
+    }
+    for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if (!used.has(ch)) return ch;
+    for (let i = 1; ; i++) if (!used.has(`A${i}`)) return `A${i}`;
+  }
+
+  /**
+   * Ok (AR) ya da çizgi (LN) aç-kapa. Çizgi yönsüzdür; ok yönlüdür.
+   * @returns {boolean} eklendi mi
+   */
+  toggleLine(node, type, from, to) {
+    if (from.x === to.x && from.y === to.y) return false;
+    const key = type === 'arrow' ? 'AR' : 'LN';
+    const a = pointToSgf(from.x, from.y);
+    const b = pointToSgf(to.x, to.y);
+    const list = node.props[key] ?? [];
+    const same = v => v === `${a}:${b}` || (key === 'LN' && v === `${b}:${a}`);
+    if (list.some(same)) {
+      const kept = list.filter(v => !same(v));
+      if (kept.length) node.props[key] = kept; else delete node.props[key];
+      return false;
+    }
+    node.props[key] = [...list, `${a}:${b}`];
+    return true;
+  }
+
+  /** Düğümdeki bütün işaretleri siler. */
+  clearMarks(node) {
+    for (const key of ['TR', 'SQ', 'CR', 'MA', 'LB', 'AR', 'LN', 'SL', 'DD']) delete node.props[key];
+  }
+
+  hasMarks(node) {
+    return ['TR', 'SQ', 'CR', 'MA', 'LB', 'AR', 'LN', 'SL', 'DD'].some(k => node.props[k]);
+  }
+
+  /** Düğüm adı (N) ve yorum (C); boş değer özelliği siler. */
+  setText(node, { name, comment } = {}) {
+    for (const [key, value] of [['N', name], ['C', comment]]) {
+      if (value === undefined) continue;
+      if (String(value).trim()) node.props[key] = [String(value)];
+      else delete node.props[key];
+    }
+  }
+
+  /** Oyun bilgisi (kök düğüm). Alan adları info() ile aynıdır. */
+  setInfo(fields) {
+    const p = this.root.props;
+    for (const [field, key] of Object.entries(INFO_KEYS)) {
+      if (!(field in fields)) continue;
+      const v = String(fields[field] ?? '').trim();
+      if (v) p[key] = [v]; else delete p[key];
+    }
   }
 }

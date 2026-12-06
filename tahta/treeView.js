@@ -7,7 +7,7 @@
  * çizilir.
  */
 
-import { moveOf, hasSetup } from '../core/gameTree.js?v=2026-12-06.tahta';
+import { moveOf, hasSetup } from '../core/gameTree.js?v=2026-12-07.k2';
 
 const NS = 'http://www.w3.org/2000/svg';
 const DX = 26;      // sütun aralığı
@@ -109,6 +109,14 @@ export class TreeView {
     let r = parentRow + 1;
     while (rowEnd[r] !== undefined && rowEnd[r] >= depth - 1) r++;
     item[2] = r;
+  }
+
+  /** Düğümün yorum/ad işareti değiştiğinde (yerleşim aynı kalır). */
+  updateFlags(node) {
+    const i = this.pos?.get(node);
+    if (i === undefined) return;
+    this.flags[i] = (node.props.C ? 1 : 0) | (node.props.N ? 2 : 0);
+    this._schedule();
   }
 
   setCurrent(node) {
