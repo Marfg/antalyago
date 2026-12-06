@@ -15,9 +15,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&family=Noto+Serif:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles/design-system.css?v=2026-12-07.k2">
-  <link rel="stylesheet" href="styles/theme-compat.css?v=2026-12-07.k2">
-  <link rel="stylesheet" href="styles/tahta-page.css?v=2026-12-07.k2">
+  <link rel="stylesheet" href="styles/design-system.css?v=2026-12-07.k3">
+  <link rel="stylesheet" href="styles/theme-compat.css?v=2026-12-07.k3">
+  <link rel="stylesheet" href="styles/tahta-page.css?v=2026-12-07.k3">
 </head>
 <body class="page-shell app-shell-theme tahta-page">
   <a class="skip-link" href="#tb-panel">Tahta denetimlerine geç</a>
@@ -144,6 +144,30 @@
         <textarea class="tb-comment-text" id="tb-comment-text" rows="3" placeholder="Bu konuma yorum yaz…"></textarea>
       </div>
 
+      <section class="tb-lesson" id="tb-lesson" aria-labelledby="tb-lesson-head">
+        <div class="tb-lesson-top">
+          <h2 class="tb-lesson-head" id="tb-lesson-head">Ders adımı</h2>
+          <button class="button button-primary tb-btn" id="tb-lesson-try" type="button" title="Dersi öğrenci gibi baştan oyna">Öğrenci gibi dene</button>
+        </div>
+        <label class="tb-step-type">
+          <span>Bu konum</span>
+          <select id="tb-step-type">
+            <option value="">Adım değil</option>
+            <option value="anlatim">Anlatım</option>
+            <option value="izlet">İzlet</option>
+            <option value="soru">Soru</option>
+            <option value="serbest">Serbest</option>
+          </select>
+        </label>
+        <p class="tb-step-hint" id="tb-step-hint"></p>
+        <div class="tb-answers" id="tb-answers" hidden>
+          <p class="tb-answers-head">Cevaplar</p>
+          <ul class="tb-answer-list" id="tb-answer-list"></ul>
+        </div>
+        <ol class="tb-steps" id="tb-steps" aria-label="Ders adımları"></ol>
+        <ul class="tb-issues" id="tb-issues" hidden></ul>
+      </section>
+
       <div class="tb-actions">
         <button class="tb-chip" id="tb-turn" type="button" title="Sıradaki oyuncuyu değiştir (PL)">Sırayı değiştir</button>
         <button class="tb-chip" id="tb-pass" type="button">Pas</button>
@@ -157,6 +181,23 @@
         <p class="tb-tree-head"><span>Hamle ağacı</span><span class="tb-tree-hint">↑ ↓ dal değiştir</span></p>
         <div class="tb-tree" id="tb-tree" tabindex="0" aria-label="Hamle ağacı"></div>
       </div>
+    </aside>
+
+    <aside class="tb-player" id="tb-player" aria-label="Ders" hidden>
+      <div class="tb-player-progress" id="tb-player-progress"><span></span></div>
+      <p class="section-label tb-kicker" id="tb-player-kicker"></p>
+      <h1 class="tb-title" id="tb-player-title"></h1>
+      <p class="tb-player-text" id="tb-player-text"></p>
+      <p class="status-message tb-player-feedback" id="tb-player-feedback" role="status" aria-live="polite" hidden></p>
+      <div class="tb-player-actions">
+        <button class="tb-chip" id="tb-player-hint" type="button">İpucu</button>
+        <button class="tb-chip" id="tb-player-retry" type="button">Tekrar dene</button>
+      </div>
+      <div class="tb-player-nav">
+        <button class="button button-secondary tb-btn" id="tb-player-prev" type="button">← Önceki</button>
+        <button class="button button-primary tb-btn" id="tb-player-next" type="button">Devam →</button>
+      </div>
+      <button class="tb-link" id="tb-player-exit" type="button">Düzenlemeye dön</button>
     </aside>
 
     <div class="tb-drop-hint" aria-hidden="true"><p>SGF dosyasını bırak</p></div>
@@ -208,7 +249,7 @@
   </dialog>
 
   <script type="module">
-    import('./tahta/tahtaPage.js?v=2026-12-07.k2').catch(error => {
+    import('./tahta/tahtaPage.js?v=2026-12-07.k3').catch(error => {
       console.error(error);
       document.getElementById('tb-message').textContent = 'Tahta açılamadı. Sayfayı yenileyip tekrar dene.';
     });

@@ -310,6 +310,11 @@ export class GameTree {
     return { points, labels, lines, dimmed };
   }
 
+  /** Düğümün hamlesi (moveOf ile aynı; tahta boyutu ağaçtan gelir). */
+  moveAt(node) {
+    return moveOf(node, this.size);
+  }
+
   /** Düğümün metin bilgisi: ad (N) ve yorum (C). */
   textOf(node) {
     return { name: node.props.N?.join(' ') ?? '', comment: node.props.C?.join('\n') ?? '' };
