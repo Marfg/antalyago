@@ -123,8 +123,8 @@ const LESSON = [
 ];
 const C = 4;
 const LIBS = [[C, C - 1], [C + 1, C], [C - 1, C], [C, C + 1]];   // üst, sağ, sol, alt: son nefes öndeki nokta (poster)
-// Açılış karesi posterdeki dizilim: atari (ders 3. adım) ve iki uzak taş.
-const OPENING_EXTRA = [['black', 2, 6], ['white', 6, 2]];
+// Açılış karesi posterdeki dizilim: atari (ders 3. adım) ve dört uzak taş; siyah ve beyaz 4-4 eşit görünsün.
+const OPENING_EXTRA = [['black', 2, 6], ['black', 6, 2], ['black', 2, 2], ['white', 6, 6]];
 
 /**
  * Kameralar. `yakin` posterin kamerasıdır (sahne.json); diğerleri buradan
@@ -454,7 +454,7 @@ function init(T, RoomEnvironment, root, model, cfg, lite) {
   /* ── Mini ders ── */
   let hover = null;                     // 0. adımda tahtanın üstünde süzülen taş
   function opening() {
-    // Posterdeki kare: atari + iki uzak taş, son nefeste kırmızı halka.
+    // Posterdeki kare: atari + dört uzak taş (4 siyah, 4 beyaz), son nefeste kırmızı halka.
     place('black', C, C); for (let i = 0; i < 3; i++) place('white', ...LIBS[i]);
     for (const [c, x, y] of OPENING_EXTRA) place(c, x, y);
     const [lx, ly] = LIBS[3], r = makeRing(lx, ly, 'red');

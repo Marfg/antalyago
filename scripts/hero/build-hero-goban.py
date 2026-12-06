@@ -365,8 +365,8 @@ def export(c, path):
 # ---------------------------------------------------------------- posterler
 
 TOP = BT
-# İlk kare: siyah taş atari durumunda (ders 3. adım), iki uzak taş; son nefes (4,5).
-POSTER_STONES = [('B', 4, 4), ('W', 4, 3), ('W', 3, 4), ('W', 5, 4), ('B', 2, 6), ('W', 6, 2)]
+# İlk kare: siyah taş atari durumunda (ders 3. adım), dört uzak taş (4-4 eşit); son nefes (4,5).
+POSTER_STONES = [('B', 4, 4), ('W', 4, 3), ('W', 3, 4), ('W', 5, 4), ('B', 2, 6), ('B', 6, 2), ('B', 2, 2), ('W', 6, 6)]
 LAST_LIB = (4, 5)
 RING = dict(r=0.0118, tube=0.00045, color=(1.0, 0.25, 0.18))
 SUN = dict(rot=(76, 0, -112), energy=4.5, color=(1.0, 0.62, 0.34), angle=1.5)

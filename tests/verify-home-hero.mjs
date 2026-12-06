@@ -77,7 +77,7 @@ await test('açılış posterdeki atari anıyla başlar; son nefes kapanınca ta
   const { context, page, errors } = await open();
   await live(page);
   assert.equal(await heroData(page, 'phase'), '2');
-  assert.equal(await heroData(page, 'stones'), '6', 'atari dizilimi ve iki uzak taş');
+  assert.equal(await heroData(page, 'stones'), '8', 'atari dizilimi ve dört uzak taş');
   assert.equal(await caption(page), ATARI);
   assert.equal(await page.locator('[data-hero-step]').textContent(), 'Son nefesi kapat');
 
@@ -85,7 +85,7 @@ await test('açılış posterdeki atari anıyla başlar; son nefes kapanınca ta
   await until(page, 'heroPhase', '3');
   await ready(page);
   assert.equal(await caption(page), CAPTURED);
-  assert.equal(await heroData(page, 'stones'), '6', 'beyaz konar, siyah alınır');
+  assert.equal(await heroData(page, 'stones'), '8', 'beyaz konar, siyah alınır');
   assert.equal(await page.locator('[data-hero-step]').textContent(), 'Şimdi sen oyna');
   assert.equal(await page.locator('[data-hero-alt]').textContent(), 'Mini dersi baştan izle');
   assert.ok(await page.locator('[data-hero-board]').evaluate(el => el.classList.contains('is-moving')), 'kamera hareket etmeli');
