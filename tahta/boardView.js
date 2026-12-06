@@ -180,34 +180,50 @@ export class BoardView {
       }
     }
 
+    // Ok ve çizgiler taşların üstünde, işaret ve etiketlerin altında kalır.
+    for (const ln of markers.lines) this._line(g, ln.type, ln.from, ln.to, 'tb-line');
+
     for (const m of markers.points) {
       const on = board.colorAt(m.x, m.y) ?? 'empty';
-      const cx = this.px(m.x);
-      const cy = this.px(m.y);
-      const cls = `tb-mark tb-on-${on}`;
-      const s = CELL * 0.22;
-      if (m.type === 'triangle') el('path', { d: `M${cx} ${cy - s * 1.15}L${cx + s} ${cy + s * 0.6}L${cx - s} ${cy + s * 0.6}Z`, class: cls }, g);
-      else if (m.type === 'square') el('rect', { x: cx - s * 0.85, y: cy - s * 0.85, width: s * 1.7, height: s * 1.7, class: cls }, g);
-      else if (m.type === 'circle') el('circle', { cx, cy, r: s, class: cls }, g);
-      else if (m.type === 'cross') el('path', { d: `M${cx - s} ${cy - s}L${cx + s} ${cy + s}M${cx + s} ${cy - s}L${cx - s} ${cy + s}`, class: cls }, g);
-      else if (m.type === 'selected') el('rect', { x: cx - CELL / 2, y: cy - CELL / 2, width: CELL, height: CELL, class: 'tb-selected' }, g);
+      this._markShape(g, m.type, m.x, m.y, `tb-mark tb-on-${on}`);
     }
 
     for (const l of markers.labels) {
       const on = board.colorAt(l.x, l.y) ?? 'empty';
-      const t = el('text', { x: this.px(l.x), y: this.px(l.y), class: `tb-label tb-on-${on}${l.text.length > 2 ? ' is-long' : ''}` }, g);
-      t.textContent = l.text;
+      this._labelText(g, l.x, l.y, l.text, `tb-label tb-on-${on}`);
     }
 
-    for (const ln of markers.lines) {
-      el('line', {
-        x1: this.px(ln.from.x), y1: this.px(ln.from.y), x2: this.px(ln.to.x), y2: this.px(ln.to.y),
-        class: `tb-line${ln.type === 'arrow' ? ' is-arrow' : ''}`,
-        ...(ln.type === 'arrow' ? { 'marker-end': 'url(#tb-arrowhead)' } : {}),
-      }, g);
+
+    // Ok/çizgi aracında seçilmiş başlangıç noktası
+    if (view.pending) {
+      el('circle', { cx: this.px(view.pending.x), cy: this.px(view.pending.y), r: CELL * 0.3, class: 'tb-pending' }, g);
     }
 
     this._drawGhost();
+  }
+
+  _markShape(g, type, x, y, cls) {
+    const cx = this.px(x);
+    const cy = this.px(y);
+    const s = CELL * 0.22;
+    if (type === 'triangle') el('path', { d: `M${cx} ${cy - s * 1.15}L${cx + s} ${cy + s * 0.6}L${cx - s} ${cy + s * 0.6}Z`, class: cls }, g);
+    else if (type === 'square') el('rect', { x: cx - s * 0.85, y: cy - s * 0.85, width: s * 1.7, height: s * 1.7, class: cls }, g);
+    else if (type === 'circle') el('circle', { cx, cy, r: s, class: cls }, g);
+    else if (type === 'cross') el('path', { d: `M${cx - s} ${cy - s}L${cx + s} ${cy + s}M${cx + s} ${cy - s}L${cx - s} ${cy + s}`, class: cls }, g);
+    else if (type === 'selected') el('rect', { x: cx - CELL / 2, y: cy - CELL / 2, width: CELL, height: CELL, class: 'tb-selected' }, g);
+  }
+
+  _labelText(g, x, y, text, cls) {
+    const t = el('text', { x: this.px(x), y: this.px(y), class: `${cls}${text.length > 2 ? ' is-long' : ''}` }, g);
+    t.textContent = text;
+  }
+
+  _line(g, type, from, to, cls) {
+    el('line', {
+      x1: this.px(from.x), y1: this.px(from.y), x2: this.px(to.x), y2: this.px(to.y),
+      class: `${cls}${type === 'arrow' ? ' is-arrow' : ''}`,
+      ...(type === 'arrow' ? { 'marker-end': 'url(#tb-arrowhead)' } : {}),
+    }, g);
   }
 
   _pointFromEvent(e) {
@@ -238,6 +254,22 @@ export class BoardView {
     const occupied = this._view.board.colorAt(p.x, p.y);
     const cx = this.px(p.x);
     const cy = this.px(p.y);
+    const on = occupied ?? 'empty';
+    if (this.ghost.mark) {
+      this._markShape(g, this.ghost.mark, p.x, p.y, `tb-mark tb-on-${on} tb-ghost-mark`);
+      return;
+    }
+    if (this.ghost.label !== undefined) {
+      if (!occupied) el('circle', { cx, cy, r: CELL * 0.36, class: 'tb-label-bg tb-ghost-mark' }, g);
+      this._labelText(g, p.x, p.y, this.ghost.label, `tb-label tb-on-${on} tb-ghost-mark`);
+      return;
+    }
+    if (this.ghost.line) {
+      const start = this._view.pending;
+      if (start && (start.x !== p.x || start.y !== p.y)) this._line(g, this.ghost.line, start, p, 'tb-line tb-ghost-mark');
+      else el('circle', { cx, cy, r: CELL * 0.3, class: 'tb-pending tb-ghost-mark' }, g);
+      return;
+    }
     if (this.ghost.color === 'erase') {
       if (!occupied) return;
       const s = CELL * 0.2;

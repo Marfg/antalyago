@@ -10,6 +10,7 @@ import {
   parseSGF, stringifySGF, expandPointList, sgfToPoint, pointToSgf, decodeSGFBytes, boardSizeOf, SgfError,
 } from '../core/sgf.js';
 import { GameTree, moveOf } from '../core/gameTree.js';
+import { LIBRARY } from '../tahta/library.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let passed = 0;
@@ -245,6 +246,97 @@ test('derin oyun (400 hamle) yığın taşırmaz', () => {
   eq(g.stateAt(n).moveNumber, 400);
   eq(parseSGF(g.toSGF())[0].props.SZ[0], '19');
 });
+
+console.log('\n▶ İşaret, metin ve kütüphane (Kademe 2)');
+
+test('işaret aç-kapa ve tür değiştirme', () => {
+  const g = GameTree.empty(9);
+  const n = g.root;
+  eq(g.toggleMark(n, 'triangle', 2, 2), true);
+  eq(n.props.TR.join(), 'cc');
+  eq(g.toggleMark(n, 'square', 2, 2), true, 'kare üçgenin yerini alır');
+  eq(n.props.TR, undefined);
+  eq(n.props.SQ.join(), 'cc');
+  eq(g.toggleMark(n, 'square', 2, 2), false, 'aynı tür kaldırır');
+  eq(n.props.SQ, undefined);
+});
+
+test('sıkıştırılmış listeden tek nokta kaldırılır', () => {
+  const [r] = parseSGF('(;SZ[9]TR[aa:bb])');
+  const g = new GameTree(r);
+  g.toggleMark(g.root, 'triangle', 0, 0);
+  eq(g.root.props.TR.join(), 'ab,ba,bb');
+});
+
+test('etiketler: sıradaki harf/sayı, üzerine yazma, silme', () => {
+  const g = GameTree.empty(9);
+  const n = g.root;
+  eq(g.nextLabel(n), 'A');
+  g.setLabel(n, 1, 1, g.nextLabel(n));
+  g.setLabel(n, 2, 2, g.nextLabel(n));
+  eq(n.props.LB.join(), 'bb:A,cc:B');
+  eq(g.nextLabel(n, 'number'), '1');
+  g.toggleMark(n, 'circle', 1, 1);
+  eq(n.props.LB.join(), 'cc:B', 'işaret etiketi siler');
+  eq(g.nextLabel(n), 'A', 'boşalan harf yeniden kullanılır');
+  g.setLabel(n, 2, 2, '');
+  eq(n.props.LB, undefined);
+  eq(g.markAt(n, 1, 1).type, 'circle');
+});
+
+test('ok ve çizgi aç-kapa', () => {
+  const g = GameTree.empty(9);
+  const n = g.root;
+  eq(g.toggleLine(n, 'arrow', { x: 0, y: 0 }, { x: 2, y: 2 }), true);
+  eq(g.toggleLine(n, 'arrow', { x: 2, y: 2 }, { x: 0, y: 0 }), true, 'ok yönlüdür');
+  eq(n.props.AR.join(), 'aa:cc,cc:aa');
+  eq(g.toggleLine(n, 'line', { x: 1, y: 1 }, { x: 3, y: 3 }), true);
+  eq(g.toggleLine(n, 'line', { x: 3, y: 3 }, { x: 1, y: 1 }), false, 'çizgi yönsüz kaldırılır');
+  eq(n.props.LN, undefined);
+  eq(g.toggleLine(n, 'arrow', { x: 4, y: 4 }, { x: 4, y: 4 }), false, 'aynı nokta yok sayılır');
+  g.clearMarks(n);
+  eq(g.hasMarks(n), false);
+});
+
+test('işaretler hamle düğümünde kalır, konumu değiştirmez', () => {
+  const g = GameTree.empty(9);
+  const m = g.play(g.root, 4, 4).node;
+  g.toggleMark(m, 'triangle', 4, 4);
+  eq(m.props.B[0], 'ee');
+  eq(m.props.TR[0], 'ee');
+  eq(g.stateAt(m).board.colorAt(4, 4), 'black');
+  const [back] = parseSGF(g.toSGF());
+  eq(back.children[0].props.TR[0], 'ee');
+});
+
+test('yorum, düğüm adı ve oyun bilgisi', () => {
+  const g = GameTree.empty(9);
+  g.setText(g.root, { name: 'Problem 1', comment: 'Siyah oynar,\nyaşar mı?' });
+  eq(g.textOf(g.root).comment, 'Siyah oynar,\nyaşar mı?');
+  g.setText(g.root, { comment: '  ' });
+  eq(g.root.props.C, undefined);
+  eq(g.root.props.N[0], 'Problem 1');
+  g.setInfo({ title: 'Deneme', black: 'Ali', komi: '6.5', result: '' });
+  const info = g.info();
+  eq(info.title, 'Deneme');
+  eq(info.black, 'Ali');
+  eq(info.komi, '6.5');
+  eq(g.root.props.RE, undefined);
+  const [back] = parseSGF(g.toSGF());
+  eq(back.props.C, undefined);
+  eq(back.props.GN[0], 'Deneme');
+});
+
+for (const group of LIBRARY) {
+  for (const item of group.items) {
+    test(`kütüphane: ${item.title}`, () => {
+      const file = path.join(root, ...item.path.split('/'));
+      assert(fs.existsSync(file), `dosya yok: ${item.path}`);
+      const g = GameTree.fromSGF(decodeSGFBytes(fs.readFileSync(file)))[0];
+      eq(g.size, item.size, 'boyut');
+    });
+  }
+}
 
 console.log(`\n${passed} geçti, ${failed} başarısız`);
 if (failed) process.exit(1);
