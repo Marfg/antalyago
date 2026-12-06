@@ -16,6 +16,7 @@ export const STRINGS = [
   ['Ana navigasyon', 'Main navigation', 'Основная навигация'],
   ['Öğren', 'Learn', 'Учиться'],
   ['Robotla Oyna', 'Play the Robot', 'Игра с роботом'],
+  ['SGF Editörü', 'SGF Editor', 'Редактор SGF'],
   ['Topluluk', 'Community', 'Сообщество'],
   ['Gece', 'Night', 'Ночь'],
   ['Gündüz', 'Day', 'День'],
@@ -151,6 +152,7 @@ export const STRINGS = [
 
   /* ── Robot sayfası (robot.html, robot/robotPage.js) ── */
   ['Robotla Oyna – AntalyaGo', 'Play the Robot – AntalyaGo', 'Игра с роботом – AntalyaGo'],
+  ['SGF Editörü – AntalyaGo', 'SGF Editor – AntalyaGo', 'Редактор SGF – AntalyaGo'],
   ['9×9 tahtada sabit güçlü robota karşı oyna. Dört taşla başla, kazandıkça taşların azalsın.', 'Play a steady-strength robot on a 9×9 board. Start with four handicap stones — win, and your handicap shrinks.', 'Играйте с роботом постоянной силы на доске 9×9. Начните с форы в четыре камня — побеждайте, и фора уменьшится.'],
   ['Oyun tahtası', 'Game board', 'Игровая доска'],
   ['Basamak 1 / 5', 'Level 1 / 5', 'Уровень 1 / 5'],
