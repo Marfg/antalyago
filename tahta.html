@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <script>(function(){var L=['tr','en','ru'],l='tr';try{var q=new URLSearchParams(location.search).get('lang'),s=localStorage.getItem('antalyago-lang'),b=navigator.languages||[navigator.language];if(L.indexOf(q)>-1)l=q;else if(L.indexOf(s)>-1)l=s;else for(var i=0;i<b.length;i++){var c=String(b[i]||'').slice(0,2).toLowerCase();if(L.indexOf(c)>-1){l=c;break}}}catch(e){}var d=document.documentElement;d.lang=l;if(l!=='tr'){d.classList.add('i18n-pending');setTimeout(function(){d.classList.remove('i18n-pending')},2500)}}())</script>
+  <script>(function(){var t="dark";try{var s=localStorage.getItem("antalyago-theme");if(s==="light"||s==="dark")t=s}catch(e){}document.documentElement.dataset.theme=t}())</script>
+  <title>SGF Editörü – AntalyaGo</title>
+  <link rel="alternate" hreflang="tr" href="https://antalyago.net/tahta.html">
+  <link rel="alternate" hreflang="en" href="https://antalyago.net/tahta.html?lang=en">
+  <link rel="alternate" hreflang="ru" href="https://antalyago.net/tahta.html?lang=ru">
+  <link rel="alternate" hreflang="x-default" href="https://antalyago.net/tahta.html">
+  <meta name="description" content="9×9, 13×13 ya da 19×19 tahta aç; pozisyon diz, hamle oyna, varyasyonları hamle ağacında izle; SGF yükle, oynat ve indir.">
+  <link rel="icon" type="image/png" href="/assets/images/logo-rozet-96.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&family=Noto+Serif:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles/design-system.css?v=2026-12-06.tahta">
+  <link rel="stylesheet" href="styles/theme-compat.css?v=2026-12-06.tahta">
+  <link rel="stylesheet" href="styles/tahta-page.css?v=2026-12-06.tahta">
+</head>
+<body class="page-shell app-shell-theme tahta-page">
+  <a class="skip-link" href="#tb-panel">Tahta denetimlerine geç</a>
+
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="site-brand" href="index.html" aria-label="AntalyaGo ana sayfa">
+        <img src="assets/images/logo-120.png" alt="" width="40" height="40">
+        <span>AntalyaGo</span>
+      </a>
+
+      <button class="nav-toggle" data-nav-toggle type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Menüyü aç">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16"></path>
+        </svg>
+      </button>
+
+      <nav class="site-nav" id="site-nav" data-site-nav aria-label="Ana navigasyon">
+        <a href="learning-scenes.html">Öğren</a>
+        <a href="robot.html">Robotla Oyna</a>
+        <a href="tahta.html" aria-current="page">SGF Editörü</a>
+        <a href="index.html#topluluk">Topluluk</a>
+        <div class="lang-switch" data-lang-switch></div>
+        <button class="theme-toggle" data-theme-toggle type="button" aria-pressed="false" aria-label="Gece temasına geç">Gece</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="tb-layout" id="tb-drop">
+    <section class="tb-stage" aria-label="Tahta">
+      <div class="tb-board" id="tb-board"></div>
+
+      <div class="tb-nav" role="toolbar" aria-label="Hamleler arasında gezin">
+        <button class="tb-icon" id="tb-first" type="button" aria-label="Başa dön" title="Başa dön (Home)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M18 6l-8 6 8 6z"/></svg>
+        </button>
+        <button class="tb-icon" id="tb-prev" type="button" aria-label="Geri" title="Geri (←)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
+        <button class="tb-icon tb-icon--play" id="tb-play" type="button" aria-label="Oynat" aria-pressed="false" title="Oynat / durdur (Boşluk)">
+          <svg class="tb-play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>
+          <svg class="tb-pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>
+        </button>
+        <button class="tb-icon" id="tb-next" type="button" aria-label="İleri" title="İleri (→)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <button class="tb-icon" id="tb-last" type="button" aria-label="Sona git" title="Sona git (End)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 6l8 6-8 6z"/></svg>
+        </button>
+        <label class="tb-speed">
+          <span class="visually-hidden">Oynatma hızı</span>
+          <select id="tb-speed">
+            <option value="1600">Yavaş</option>
+            <option value="900" selected>Orta</option>
+            <option value="400">Hızlı</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <aside class="tb-panel" id="tb-panel" aria-label="Tahta denetimleri">
+      <div class="tb-files">
+        <div class="tb-new">
+          <div class="tb-seg" role="radiogroup" aria-label="Tahta boyutu">
+            <button type="button" role="radio" data-size="9" aria-checked="false">9×9</button>
+            <button type="button" role="radio" data-size="13" aria-checked="false">13×13</button>
+            <button type="button" role="radio" data-size="19" aria-checked="true">19×19</button>
+          </div>
+          <button class="button button-secondary tb-btn" id="tb-new" type="button">Yeni tahta</button>
+        </div>
+        <div class="tb-file-actions">
+          <button class="button button-primary tb-btn" id="tb-open" type="button">SGF aç</button>
+          <button class="button button-secondary tb-btn" id="tb-paste-open" type="button">Yapıştır</button>
+          <button class="button button-secondary tb-btn" id="tb-save" type="button">SGF indir</button>
+          <input id="tb-file" type="file" accept=".sgf,application/x-go-sgf,text/plain" hidden>
+        </div>
+        <label class="tb-game-pick" id="tb-game-wrap" hidden>
+          <span>Dosyadaki oyun</span>
+          <select id="tb-game"></select>
+        </label>
+      </div>
+
+      <div class="tb-info" id="tb-info">
+        <p class="section-label tb-kicker" id="tb-kicker">Boş tahta</p>
+        <h1 class="tb-title" id="tb-title">Tahta</h1>
+        <p class="tb-players" id="tb-players" hidden></p>
+        <p class="tb-meta" id="tb-meta" hidden></p>
+      </div>
+
+      <div class="tb-modes">
+        <div class="tb-seg tb-tools" id="tb-tools" role="radiogroup" aria-label="Tahta aracı">
+          <button type="button" role="radio" data-tool="play" aria-checked="true" title="Sırayla oyna (1)"><span class="tb-dot tb-dot--alt" aria-hidden="true"></span>Sırayla</button>
+          <button type="button" role="radio" data-tool="black" aria-checked="false" title="Ard arda siyah taş diz (2)"><span class="tb-dot tb-dot--black" aria-hidden="true"></span>Siyah</button>
+          <button type="button" role="radio" data-tool="white" aria-checked="false" title="Ard arda beyaz taş diz (3)"><span class="tb-dot tb-dot--white" aria-hidden="true"></span>Beyaz</button>
+          <button type="button" role="radio" data-tool="erase" aria-checked="false" title="Taş sil (4)"><span class="tb-erase" aria-hidden="true">✕</span>Sil</button>
+        </div>
+        <p class="tb-tool-hint" id="tb-tool-hint"></p>
+      </div>
+
+      <div class="tb-status">
+        <p class="tb-turnline" id="tb-turnline"></p>
+        <p class="status-message tb-message" id="tb-message" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="tb-comment" id="tb-comment" hidden>
+        <p class="tb-node-name" id="tb-node-name" hidden></p>
+        <p class="tb-comment-text" id="tb-comment-text"></p>
+      </div>
+
+      <div class="tb-actions">
+        <button class="tb-chip" id="tb-turn" type="button" title="Sıradaki oyuncuyu değiştir (PL)">Sırayı değiştir</button>
+        <button class="tb-chip" id="tb-pass" type="button">Pas</button>
+        <button class="tb-chip" id="tb-promote" type="button" title="Bu dalı ana yol yap">Ana yol yap</button>
+        <button class="tb-chip tb-chip--danger" id="tb-delete" type="button" title="Bu hamleyi ve sonrasını sil">Hamleyi sil</button>
+        <label class="tb-check"><input type="checkbox" id="tb-numbers"> Hamle numaraları</label>
+        <label class="tb-check"><input type="checkbox" id="tb-vars" checked> Varyasyonlar</label>
+      </div>
+
+      <div class="tb-tree-wrap">
+        <p class="tb-tree-head"><span>Hamle ağacı</span><span class="tb-tree-hint">↑ ↓ dal değiştir</span></p>
+        <div class="tb-tree" id="tb-tree" tabindex="0" aria-label="Hamle ağacı"></div>
+      </div>
+    </aside>
+
+    <div class="tb-drop-hint" aria-hidden="true"><p>SGF dosyasını bırak</p></div>
+  </main>
+
+  <dialog class="tb-dialog" id="tb-paste">
+    <form method="dialog" class="tb-dialog-body">
+      <h2>SGF yapıştır</h2>
+      <label for="tb-paste-text" class="visually-hidden">SGF metni</label>
+      <textarea id="tb-paste-text" rows="10" spellcheck="false" placeholder="(;GM[1]FF[4]SZ[19]…)"></textarea>
+      <div class="tb-dialog-actions">
+        <button class="button button-secondary" value="cancel" type="submit">Vazgeç</button>
+        <button class="button button-primary" value="ok" id="tb-paste-ok" type="submit">Aç</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module">
+    import('./tahta/tahtaPage.js?v=2026-12-06.tahta').catch(error => {
+      console.error(error);
+      document.getElementById('tb-message').textContent = 'Tahta açılamadı. Sayfayı yenileyip tekrar dene.';
+    });
+  </script>
+  <script type="module" src="core/theme.js?v=2026-11-05.robot"></script>
+</body>
+</html>
