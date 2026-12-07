@@ -10,12 +10,12 @@
  * AI analizi: tarayıcıdaki KataGo ile kazanma grafiği, hata işaretleri, en iyi hamleler.
  */
 
-import { GameTree, moveOf, decodeSGFBytes, stringifySGF, SgfError } from '../core/gameTree.js?v=2026-12-08.ai';
-import { BoardView, coordLabel } from './boardView.js?v=2026-12-08.ai';
-import { TreeView } from './treeView.js?v=2026-12-08.ai';
-import { LIBRARY } from './library.js?v=2026-12-08.ai';
-import { createPresenter } from './presenter.js?v=2026-12-08.ai';
-import { createAnalysis } from './analysis.js?v=2026-12-08.ai';
+import { GameTree, moveOf, decodeSGFBytes, stringifySGF, SgfError } from '../core/gameTree.js?v=2026-12-08.ld';
+import { BoardView, coordLabel } from './boardView.js?v=2026-12-08.ld';
+import { TreeView } from './treeView.js?v=2026-12-08.ld';
+import { LIBRARY } from './library.js?v=2026-12-08.ld';
+import { createPresenter } from './presenter.js?v=2026-12-08.ld';
+import { createAnalysis } from './analysis.js?v=2026-12-08.ld';
 
 const $ = id => document.getElementById(id);
 const COLOR_TR = { black: 'Siyah', white: 'Beyaz' };

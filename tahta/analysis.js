@@ -9,10 +9,10 @@
  * Hiçbir şey sunucuya gitmez; model ilk açılışta bir kez iner (12 MB).
  */
 
-import { coordLabel } from './boardView.js?v=2026-12-08.ai';
-import { winrateLoss } from '../core/analysisSearch.js?v=2026-12-08.ai';
+import { coordLabel } from './boardView.js?v=2026-12-08.ld';
+import { winrateLoss } from '../core/analysisSearch.js?v=2026-12-08.ld';
 
-const WORKER_URL = './workers/analysisEngine.worker.js?v=2026-12-08.ai';
+const WORKER_URL = './workers/analysisEngine.worker.js?v=2026-12-08.ld';
 const BASE_VISITS = 400;
 const SCAN_CHUNK = 48;
 const SEARCH_DELAY = 180;
@@ -32,14 +32,29 @@ export function mistakeOf(loss) {
   return MISTAKE.find(m => loss >= m.min) ?? null;
 }
 
-/** Ağaç konumunu motorun konum biçimine çevirir (bkz. core/kataFeatures.js). */
-export function positionOf(tree, node, komi) {
+function gridOf(tree, node) {
   const s = tree.stateAt(node);
   const size = tree.size;
   const grid = new Int8Array(size * size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const c = s.board.colorAt(x, y);
     if (c) grid[y * size + x] = c === 'black' ? 1 : 2;
+  }
+  return grid;
+}
+
+/** Ağaç konumunu motorun konum biçimine çevirir (bkz. core/kataFeatures.js). */
+export function positionOf(tree, node, komi) {
+  const s = tree.stateAt(node);
+  const size = tree.size;
+  const grid = gridOf(tree, node);
+  // Merdiven girdileri için 1 ve 2 hamle önceki tahta; diz düğümünde geçmiş başlar
+  // (KataGo getRecentBoard gibi en eski tahtada durur).
+  const prevGrids = [];
+  let back = node;
+  for (let k = 0; k < 2; k++) {
+    if (back.parent && tree.moveAt(back)) back = back.parent;
+    prevGrids.push(back === node ? grid : gridOf(tree, back));
   }
   const k = s.board.koPoint;
   const history = [];
@@ -49,7 +64,7 @@ export function positionOf(tree, node, komi) {
     history.push({ color: m.color === 'black' ? 1 : 2, point: m.pass ? -1 : m.y * size + m.x });
   }
   history.reverse();
-  return { grid, size, ko: k ? k.y * size + k.x : -1, komi, toPlay: s.nextColor === 'black' ? 1 : 2, history };
+  return { grid, size, ko: k ? k.y * size + k.x : -1, komi, toPlay: s.nextColor === 'black' ? 1 : 2, history, prevGrids, ladders: true };
 }
 
 export function komiOf(tree) {

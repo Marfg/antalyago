@@ -21,8 +21,8 @@ const EVAL_BATCH = 24;
 const LEAD_SCALE = 20;   // model sürüm 8: miscvalues[2] × 20 = puan farkı (sıradaki oyuncu açısından)
 
 const tools = Promise.all([
-  import('../core/kataFeatures.js?v=2026-11-05.robot'),
-  import('../core/analysisSearch.js?v=2026-12-08.ai'),
+  import('../core/kataFeatures.js?v=2026-12-08.ld'),
+  import('../core/analysisSearch.js?v=2026-12-08.ld'),
 ]);
 let model = null;
 let queue = Promise.resolve();

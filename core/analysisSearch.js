@@ -30,9 +30,11 @@ function utility(winrate, lead, size) {
 function nextPosition(pos, point) {
   const color = pos.toPlay;
   const history = [...pos.history, { color, point }].slice(-5);
-  if (point < 0) return { ...pos, ko: -1, toPlay: 3 - color, history };
+  // Merdiven girdileri için 1 ve 2 hamle önceki tahtalar.
+  const prevGrids = [pos.grid, pos.prevGrids?.[0] ?? pos.grid];
+  if (point < 0) return { ...pos, ko: -1, toPlay: 3 - color, history, prevGrids };
   const result = playStone(pos, color, point % pos.size, (point / pos.size) | 0);
-  return result && { ...pos, grid: result.grid, ko: result.ko, toPlay: 3 - color, history };
+  return result && { ...pos, grid: result.grid, ko: result.ko, toPlay: 3 - color, history, prevGrids };
 }
 
 function newNode(pos, parent, point, prior) {

@@ -5,15 +5,20 @@
  * okunur hale getirir. Saf: DOM, TensorFlow ve worker bağımlılığı yok.
  *
  * Kurallar: basit ko, tek taş intiharı yasak, alan sayımı, vergi yok.
- * Merdiven (14-17) ve kesin canlı alan (18-19) kanalları hesaplanmaz, sıfır
- * kalır: ağ bunlar olmadan da çalışır, küçük arama bu boşluğu kapatır.
+ * Merdiven kanalları (14-17) yalnız position.ladders açıksa doldurulur
+ * (SGF Editörü AI analizi); robot bilinçli olarak onlarsız oynar, gücü
+ * ölçümle ayarlandı. Kesin canlı alan (18-19) hesaplanmaz, sıfır kalır.
  *
  * position: {
  *   grid: Int8Array (0 boş, 1 siyah, 2 beyaz), size, ko: indeks|-1, komi,
  *   toPlay: 1|2,
  *   history: [{color:1|2, point:indeks|-1}]  // eskiden yeniye, -1 pas
+ *   ladders?: boolean,              // merdiven kanallarını doldur
+ *   prevGrids?: [Int8Array, Int8Array]  // 1 ve 2 hamle önceki tahta (yoksa şimdiki)
  * }
  */
+
+import { iterLadders } from './ladder.js?v=2026-12-08.ld';
 
 export const NET_SIZE = 19;
 export const NET_POINTS = NET_SIZE * NET_SIZE;
@@ -84,6 +89,17 @@ export function buildInputs(position) {
     if (!entry || entry.color !== expected) break;
     if (entry.point < 0) global[back - 1] = 1;
     else bin[at(entry.point, 8 + back)] = 1;
+  }
+
+  if (position.ladders) {
+    // KataGo nninputs.cpp fillRowV7: 14 şimdiki, 15-16 önceki tahtalar, 17 işleyen merdiven hamleleri.
+    iterLadders(grid, size, ko, (p, working) => {
+      bin[at(p, 14)] = 1;
+      if (grid[p] === opponent) for (const w of working) bin[at(w, 17)] = 1;
+    });
+    const [prev1 = grid, prev2 = prev1] = position.prevGrids ?? [];
+    iterLadders(prev1, size, -1, p => { bin[at(p, 15)] = 1; });
+    iterLadders(prev2, size, -1, p => { bin[at(p, 16)] = 1; });
   }
 
   const selfKomi = toPlay === 2 ? komi : -komi;
