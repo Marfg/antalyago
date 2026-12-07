@@ -7,7 +7,7 @@
  * çizilir.
  */
 
-import { moveOf, hasSetup } from '../core/gameTree.js?v=2026-12-07.k3';
+import { moveOf, hasSetup } from '../core/gameTree.js?v=2026-12-08.ai';
 
 const NS = 'http://www.w3.org/2000/svg';
 const DX = 26;      // sütun aralığı
@@ -60,7 +60,7 @@ export class TreeView {
     this.row = [];
     this.parentIdx = [];
     this.kind = [];            // 'root' | 'black' | 'white' | 'setup' | 'empty'
-    this.flags = [];           // 1: yorum, 2: ad, 4: ders adımı
+    this.flags = [];           // 1: yorum, 2: ad
     this.rows = [];            // satır → düğüm indeksleri (derinliğe göre sıralı)
     const rowEnd = [];         // satır → en büyük dolu derinlik
 
@@ -76,7 +76,7 @@ export class TreeView {
       this.parentIdx.push(parent);
       const m = moveOf(node, size);
       this.kind.push(parent === -1 ? 'root' : m ? m.color : hasSetup(node) ? 'setup' : 'empty');
-      this.flags.push((node.props.C ? 1 : 0) | (node.props.N ? 2 : 0) | (node.props.AGST ? 4 : 0));
+      this.flags.push((node.props.C ? 1 : 0) | (node.props.N ? 2 : 0));
       (this.rows[row] ??= []).push(i);
       rowEnd[row] = depth;
       if (depth > maxDepth) maxDepth = depth;
@@ -115,7 +115,7 @@ export class TreeView {
   updateFlags(node) {
     const i = this.pos?.get(node);
     if (i === undefined) return;
-    this.flags[i] = (node.props.C ? 1 : 0) | (node.props.N ? 2 : 0) | (node.props.AGST ? 4 : 0);
+    this.flags[i] = (node.props.C ? 1 : 0) | (node.props.N ? 2 : 0);
     this._schedule();
   }
 
@@ -227,7 +227,6 @@ export class TreeView {
     } else {
       el('circle', { cx: x, cy: y, r: R, class: 'tt-shape' }, grp);
     }
-    if (this.flags[i] & 4) el('rect', { x: x - R - 3, y: y + R + 1.5, width: (R + 3) * 2, height: 3, rx: 1.5, class: 'tt-step' }, grp);
     if (this.flags[i] & 1) el('circle', { cx: x + R * 0.85, cy: y - R * 0.85, r: 2.6, class: 'tt-comment' }, grp);
     el('rect', { x: x - DX / 2, y: y - DY / 2, width: DX, height: DY, class: 'tt-hit' }, grp);
   }

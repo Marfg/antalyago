@@ -15,9 +15,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&family=Noto+Serif:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles/design-system.css?v=2026-12-07.k3">
-  <link rel="stylesheet" href="styles/theme-compat.css?v=2026-12-07.k3">
-  <link rel="stylesheet" href="styles/tahta-page.css?v=2026-12-07.k3">
+  <link rel="stylesheet" href="styles/design-system.css?v=2026-12-08.ai">
+  <link rel="stylesheet" href="styles/theme-compat.css?v=2026-12-08.ai">
+  <link rel="stylesheet" href="styles/tahta-page.css?v=2026-12-08.ai">
 </head>
 <body class="page-shell app-shell-theme tahta-page">
   <a class="skip-link" href="#tb-panel">Tahta denetimlerine geç</a>
@@ -76,6 +76,17 @@
           </select>
         </label>
       </div>
+
+      <div class="tb-ai-graph-wrap" id="tb-ai-graph-wrap" hidden>
+        <div class="tb-ai-graph-head">
+          <span>Oyunun seyri</span>
+          <div class="tb-seg tb-ai-graph-modes" role="radiogroup" aria-label="Grafik">
+            <button type="button" role="radio" data-ai-graph="winrate" aria-checked="true">Kazanma</button>
+            <button type="button" role="radio" data-ai-graph="score" aria-checked="false">Puan</button>
+          </div>
+        </div>
+        <svg class="tb-ai-graph" id="tb-ai-graph" role="img" aria-label="Siyahın kazanma şansı, hamle hamle. Tıkla ya da sürükle: o hamleye git."></svg>
+      </div>
     </section>
 
     <aside class="tb-panel" id="tb-panel" aria-label="Tahta denetimleri">
@@ -93,6 +104,7 @@
           <button class="button button-secondary tb-btn" id="tb-paste-open" type="button">Yapıştır</button>
           <button class="button button-secondary tb-btn" id="tb-save" type="button">SGF indir</button>
           <button class="button button-secondary tb-btn" id="tb-library-open" type="button">Kütüphane</button>
+          <button class="button button-secondary tb-btn tb-present-open" id="tb-present-open" type="button" title="Tam ekran sınıf sunumu: hamle hamle ilerle, kalemle çiz, kaydet">Sınıfta sun</button>
           <input id="tb-file" type="file" accept=".sgf,application/x-go-sgf,text/plain" hidden>
         </div>
         <label class="tb-game-pick" id="tb-game-wrap" hidden>
@@ -137,6 +149,27 @@
         <p class="status-message tb-message" id="tb-message" role="status" aria-live="polite"></p>
       </div>
 
+      <section class="tb-ai" id="tb-ai" aria-labelledby="tb-ai-head">
+        <div class="tb-ai-top">
+          <h2 class="tb-ai-head" id="tb-ai-head">AI analizi</h2>
+          <button class="button button-secondary tb-btn" id="tb-ai-toggle" type="button" aria-pressed="false" title="KataGo ile analiz: tarayıcıda çalışır, ilk açılışta model iner (12 MB)">Analizi aç</button>
+        </div>
+        <div class="tb-ai-body" id="tb-ai-body" hidden>
+          <div class="tb-ai-bar" id="tb-ai-bar" aria-hidden="true"><span></span></div>
+          <p class="tb-ai-pcts"><span id="tb-ai-black">Siyah –</span><span class="tb-ai-lead" id="tb-ai-lead"></span><span id="tb-ai-white">– Beyaz</span></p>
+          <p class="tb-ai-verdict" id="tb-ai-verdict" hidden></p>
+          <div class="tb-ai-moves-wrap" id="tb-ai-moves-wrap" hidden>
+            <p class="tb-ai-moves-head"><span id="tb-ai-moves-head">En iyi hamleler</span><span class="tb-ai-cols" aria-hidden="true">kazanma · puan · ziyaret</span></p>
+            <ol class="tb-ai-moves" id="tb-ai-moves"></ol>
+          </div>
+          <div class="tb-ai-controls">
+            <label class="tb-check"><input type="checkbox" id="tb-ai-own"> Alan tahmini</label>
+            <button class="tb-chip" id="tb-ai-deeper" type="button" title="Bu konumu üç kat daha uzun ara">Daha derin</button>
+          </div>
+          <p class="tb-ai-status" id="tb-ai-status" aria-live="polite"></p>
+        </div>
+      </section>
+
       <div class="tb-comment" id="tb-comment">
         <label class="visually-hidden" for="tb-node-name">Konum adı</label>
         <input class="tb-node-name" id="tb-node-name" type="text" maxlength="120" placeholder="Konum adı (isteğe bağlı, ör. Problem 1)" autocomplete="off">
@@ -144,29 +177,6 @@
         <textarea class="tb-comment-text" id="tb-comment-text" rows="3" placeholder="Bu konuma yorum yaz…"></textarea>
       </div>
 
-      <section class="tb-lesson" id="tb-lesson" aria-labelledby="tb-lesson-head">
-        <div class="tb-lesson-top">
-          <h2 class="tb-lesson-head" id="tb-lesson-head">Ders adımı</h2>
-          <button class="button button-primary tb-btn" id="tb-lesson-try" type="button" title="Dersi öğrenci gibi baştan oyna">Öğrenci gibi dene</button>
-        </div>
-        <label class="tb-step-type">
-          <span>Bu konum</span>
-          <select id="tb-step-type">
-            <option value="">Adım değil</option>
-            <option value="anlatim">Anlatım</option>
-            <option value="izlet">İzlet</option>
-            <option value="soru">Soru</option>
-            <option value="serbest">Serbest</option>
-          </select>
-        </label>
-        <p class="tb-step-hint" id="tb-step-hint"></p>
-        <div class="tb-answers" id="tb-answers" hidden>
-          <p class="tb-answers-head">Cevaplar</p>
-          <ul class="tb-answer-list" id="tb-answer-list"></ul>
-        </div>
-        <ol class="tb-steps" id="tb-steps" aria-label="Ders adımları"></ol>
-        <ul class="tb-issues" id="tb-issues" hidden></ul>
-      </section>
 
       <div class="tb-actions">
         <button class="tb-chip" id="tb-turn" type="button" title="Sıradaki oyuncuyu değiştir (PL)">Sırayı değiştir</button>
@@ -183,21 +193,52 @@
       </div>
     </aside>
 
-    <aside class="tb-player" id="tb-player" aria-label="Ders" hidden>
-      <div class="tb-player-progress" id="tb-player-progress"><span></span></div>
-      <p class="section-label tb-kicker" id="tb-player-kicker"></p>
-      <h1 class="tb-title" id="tb-player-title"></h1>
-      <p class="tb-player-text" id="tb-player-text"></p>
-      <p class="status-message tb-player-feedback" id="tb-player-feedback" role="status" aria-live="polite" hidden></p>
-      <div class="tb-player-actions">
-        <button class="tb-chip" id="tb-player-hint" type="button">İpucu</button>
-        <button class="tb-chip" id="tb-player-retry" type="button">Tekrar dene</button>
+
+    <aside class="tb-present" id="tb-present" aria-label="Sınıf sunumu" hidden>
+      <p class="section-label tb-kicker" id="tb-present-kicker"></p>
+      <h1 class="tb-title" id="tb-present-title"></h1>
+      <p class="tb-present-move" id="tb-present-move"></p>
+      <p class="tb-present-text" id="tb-present-text"></p>
+      <p class="tb-present-note" id="tb-present-note" role="status" aria-live="polite" hidden></p>
+      <div class="tb-present-row">
+        <button class="tb-chip" id="tb-present-live-reset" type="button" title="Canlı varyasyonu bırak (Esc)">Konuma dön</button>
       </div>
-      <div class="tb-player-nav">
-        <button class="button button-secondary tb-btn" id="tb-player-prev" type="button">← Önceki</button>
-        <button class="button button-primary tb-btn" id="tb-player-next" type="button">Devam →</button>
+
+      <div class="tb-present-nav" role="toolbar" aria-label="Sunumda gezin">
+        <button class="tb-icon" id="tb-present-first" type="button" aria-label="Başa dön" title="Başa dön (Home)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M18 6l-8 6 8 6z"/></svg>
+        </button>
+        <button class="tb-icon" id="tb-present-prev" type="button" aria-label="Geri" title="Geri (←)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
+        <button class="tb-icon tb-icon--play" id="tb-present-next" type="button" aria-label="İleri" title="İleri (→ / Boşluk)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" style="fill:none;stroke-width:2.6"/></svg>
+        </button>
+        <button class="tb-icon" id="tb-present-last" type="button" aria-label="Sona git" title="Sona git (End)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 6l8 6-8 6z"/></svg>
+        </button>
       </div>
-      <button class="tb-link" id="tb-player-exit" type="button">Düzenlemeye dön</button>
+
+      <div class="tb-present-tools" role="toolbar" aria-label="Kalem">
+        <button class="tb-chip tb-pen" id="tb-present-pen" type="button" aria-pressed="false" title="Kalem (P)">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17l1-4L13.5 3.5l3 3L7 16z"/></svg>Kalem
+        </button>
+        <div class="tb-inks" role="radiogroup" aria-label="Kalem rengi">
+          <button type="button" role="radio" class="tb-ink-swatch" data-ink="red" aria-checked="false" aria-label="Kırmızı" title="Kırmızı (1)"></button>
+          <button type="button" role="radio" class="tb-ink-swatch" data-ink="blue" aria-checked="false" aria-label="Mavi" title="Mavi (2)"></button>
+          <button type="button" role="radio" class="tb-ink-swatch" data-ink="yellow" aria-checked="false" aria-label="Sarı" title="Sarı (3)"></button>
+        </div>
+        <button class="tb-chip" id="tb-present-undo" type="button" title="Son çizgiyi geri al (Z)">Geri al</button>
+        <button class="tb-chip" id="tb-present-clear" type="button" title="Bu konumdaki çizimleri sil (C)">Temizle</button>
+      </div>
+
+      <div class="tb-present-foot">
+        <button class="tb-chip tb-record" id="tb-present-record" type="button" aria-pressed="false" title="Sekmeyi ve mikrofonu kaydet; bitince video indirilir (R)"><span class="tb-rec-dot" aria-hidden="true"></span><span id="tb-present-record-label">Kaydet</span></button>
+        <span class="tb-rec-time" id="tb-present-rec-time" hidden></span>
+        <button class="tb-chip" id="tb-present-fullscreen" type="button" aria-pressed="false" title="Tam ekran (F)">Tam ekran</button>
+        <button class="tb-link" id="tb-present-exit" type="button">Sunumdan çık</button>
+      </div>
+      <p class="tb-present-keys">→ ← hamle · Home End baş/son · tahtaya tıkla: canlı varyasyon · P kalem · Esc geri</p>
     </aside>
 
     <div class="tb-drop-hint" aria-hidden="true"><p>SGF dosyasını bırak</p></div>
@@ -249,7 +290,7 @@
   </dialog>
 
   <script type="module">
-    import('./tahta/tahtaPage.js?v=2026-12-07.k3').catch(error => {
+    import('./tahta/tahtaPage.js?v=2026-12-08.ai').catch(error => {
       console.error(error);
       document.getElementById('tb-message').textContent = 'Tahta açılamadı. Sayfayı yenileyip tekrar dene.';
     });

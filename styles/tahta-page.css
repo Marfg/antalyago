@@ -428,148 +428,81 @@ text.tb-on-black, text.tb-on-white, text.tb-on-empty { stroke: none; }
 }
 .tb-field textarea { resize: vertical; }
 
-/* ── Ders Defteri ──────────────────────────────────────────── */
+/* ── Sınıf Sahnesi (sunum) ─────────────────────────────────── */
 
-.tt-step { fill: var(--tb-accent); }
+body.is-present .site-header,
+body.is-present .skip-link { display: none; }
+.tb-layout.is-present { padding-top: 0; grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); }
+.tb-layout.is-present .tb-nav { display: none; }
+.tb-layout.is-present .tb-stage { padding: 16px; }
+body.is-present .tb-svg { width: min(100%, calc(100svh - 32px)); }
+.tb-svg.is-pen { cursor: crosshair; touch-action: none; }
+.tb-ink { fill: none; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.9; pointer-events: none; }
 
-.tb-lesson {
+.tb-present {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--tb-line);
-  border-radius: var(--radius-md, 12px);
-  background: var(--tb-chip);
-}
-.tb-lesson-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.tb-lesson-head { margin: 0; font: 700 17px var(--font-heading); color: var(--hero-kaya); }
-.tb-step-type { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-secondary); }
-.tb-step-type select,
-.tb-game-pick select {
-  flex: 1;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--tb-line);
-  background: var(--tb-panel-bg);
-  color: var(--text-primary);
-  font: 500 14px var(--font-body);
-}
-.tb-step-hint { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
-
-.tb-answers-head { margin: 4px 0 0; font: 600 12px var(--font-body); color: var(--hero-kaya); text-transform: uppercase; letter-spacing: 0.06em; }
-.tb-answer-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.tb-answer-empty { font-size: 13px; color: var(--text-muted); line-height: 1.45; }
-.tb-answer {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--tb-line);
-  border-left: 4px solid var(--danger);
-  background: var(--tb-panel-bg);
-}
-.tb-answer.is-correct { border-left-color: var(--success, #4c9a5b); }
-.tb-answer-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.tb-answer-move {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 4px;
-  border: 0;
-  background: none;
-  color: var(--text-primary);
-  font: 700 14px var(--font-body);
-  cursor: pointer;
-}
-.tb-answer-move:hover { color: var(--tb-accent); }
-.tb-verdict { margin-left: auto; }
-.tb-verdict button { min-height: 30px; padding: 0 10px; font-size: 13px; }
-.tb-verdict button[data-verdict='correct'][aria-checked='true'] { background: var(--success, #4c9a5b); color: #fff; }
-.tb-verdict button[data-verdict='wrong'][aria-checked='true'] { background: var(--danger); color: #fff; }
-.tb-answer-auto { font-size: 11px; color: var(--text-muted); font-style: italic; }
-.tb-answer-feedback {
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--tb-line);
-  background: var(--tb-chip);
-  color: var(--text-primary);
-  font: 14px var(--font-body);
-}
-.tb-answer-feedback:focus-visible { outline: 2px solid var(--focus-ring); border-color: transparent; }
-.tb-answer-tip { margin: 0; font-size: 12px; color: var(--text-muted); }
-
-.tb-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.tb-step-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-primary);
-  font: 500 14px var(--font-body);
-  text-align: left;
-  cursor: pointer;
-}
-.tb-step-card:hover { background: var(--tb-chip-hover); }
-.tb-step-card.is-current { border-color: var(--tb-accent); background: var(--tb-chip-hover); }
-.tb-step-card:focus-visible { outline: 2px solid var(--focus-ring); }
-.tb-step-num {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
-  background: var(--tb-accent);
-  color: #1a120a;
-  font: 700 12px var(--font-body);
-}
-.tb-step-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tb-step-kind { flex: none; font-size: 12px; color: var(--text-muted); }
-
-.tb-issues { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.tb-issue {
-  width: 100%;
-  padding: 6px 10px;
-  border: 0;
-  border-left: 3px solid var(--warning, #d39a3a);
-  border-radius: 4px;
-  background: rgba(211, 154, 58, 0.12);
-  color: var(--text-primary);
-  font: 13px/1.4 var(--font-body);
-  text-align: left;
-  cursor: pointer;
-}
-
-/* Öğrenci modu */
-.tb-player {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-height: 0;
-  padding: 28px 26px 22px;
+  padding: 24px 22px 16px;
   box-sizing: border-box;
   background: var(--tb-panel-bg);
   border-left: 1px solid var(--tb-line);
   overflow-y: auto;
 }
-.tb-player-progress { height: 5px; border-radius: 999px; background: var(--tb-chip-hover); overflow: hidden; }
-.tb-player-progress span { display: block; width: var(--tb-progress, 0%); height: 100%; background: var(--tb-accent); transition: width 0.3s ease; }
-.tb-player .tb-title { font-size: 30px; }
-.tb-player-text { margin: 0; font-size: 17px; line-height: 1.55; color: var(--text-secondary); white-space: pre-line; }
-.tb-player-feedback { margin: 0; font-size: 16px; white-space: pre-line; }
-.tb-player-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.tb-player-actions:not(:has(:not([hidden]))) { display: none; }
-.tb-player-nav { display: flex; gap: 10px; margin-top: auto; }
-.tb-player-nav .tb-btn { flex: 1; min-height: 46px; font-size: 16px; }
-.tb-layout.is-lesson .tb-nav { display: none; }
-body.is-lesson .tb-svg { width: min(100%, calc(100svh - var(--tb-top-h) - 40px)); }
+.tb-present .tb-title { font-size: clamp(24px, 2.2vw, 32px); }
+.tb-present-text { margin: 0; font-size: 17px; line-height: 1.55; color: var(--text-secondary); white-space: pre-line; }
+.tb-present-move { margin: 0; font: 600 15px var(--font-body); color: var(--hero-kaya); font-variant-numeric: tabular-nums; }
+.tb-present-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--tb-chip);
+  border-left: 3px solid var(--tb-accent);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.tb-present-note.is-live { border-left-color: #2f7de1; }
+.tb-present-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.tb-present-row:not(:has(:not([hidden]))) { display: none; }
+.tb-present-nav {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 6px;
+  border-radius: 999px;
+  background: var(--tb-chip);
+  border: 1px solid var(--tb-line);
+}
+.tb-present-nav .tb-icon { width: 48px; height: 48px; }
+.tb-present-nav .tb-icon--play { width: 56px; height: 56px; }
+.tb-present-nav .tb-icon--play svg path { fill: none; stroke: currentColor; }
+.tb-present-tools, .tb-present-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tb-pen { display: inline-flex; align-items: center; gap: 6px; }
+.tb-pen svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.tb-pen[aria-pressed='true'] { background: var(--primary); color: var(--primary-text); border-color: transparent; }
+.tb-inks { display: flex; gap: 6px; }
+.tb-ink-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid var(--tb-line);
+  cursor: pointer;
+}
+.tb-ink-swatch[data-ink='red'] { background: #e0483b; }
+.tb-ink-swatch[data-ink='blue'] { background: #2f7de1; }
+.tb-ink-swatch[data-ink='yellow'] { background: #f3c623; }
+.tb-ink-swatch[aria-checked='true'] { border-color: var(--text-primary); box-shadow: 0 0 0 2px var(--tb-panel-bg) inset; }
+.tb-ink-swatch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.tb-record { display: inline-flex; align-items: center; gap: 6px; }
+.tb-rec-dot { width: 10px; height: 10px; border-radius: 999px; background: #e0483b; }
+.tb-record[aria-pressed='true'] { border-color: #e0483b; color: #e0483b; }
+.tb-record[aria-pressed='true'] .tb-rec-dot { animation: tb-rec 1s steps(2) infinite; }
+@keyframes tb-rec { 50% { opacity: 0.2; } }
+.tb-rec-time { font: 600 13px var(--font-body); color: #e0483b; font-variant-numeric: tabular-nums; }
+.tb-present-foot .tb-link { margin-left: auto; }
+.tb-present-keys { margin: 0; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
 
 /* ── Dar ekran: tahta üstte, panel altta, sayfa kayar ───────── */
 
@@ -596,7 +529,161 @@ body.is-lesson .tb-svg { width: min(100%, calc(100svh - var(--tb-top-h) - 40px))
   .tb-seg button { min-height: 40px; }
   .tb-tools--marks button { min-width: 40px; }
   .tb-form-grid { grid-template-columns: 1fr 90px; }
-  .tb-player { border-left: 0; border-top: 1px solid var(--tb-line); padding: 16px; overflow: visible; }
-  body.is-lesson .tb-svg { width: min(100%, 640px, calc(100svh - var(--tb-top-h) - 280px)); }
-  .tb-player .tb-title { font-size: 24px; }
+  .tb-present { border-left: 0; border-top: 1px solid var(--tb-line); padding: 14px 16px; overflow: visible; }
+  body.is-present .tb-layout { padding-top: 0; }
+  body.is-present .tb-stage { top: 0; }
+  body.is-present .tb-svg { width: min(100%, 640px, calc(100svh - 220px)); }
+  .tb-present-keys { display: none; }
+}
+
+/* ── AI analizi ─────────────────────────────────────────────── */
+
+.tb-stage.has-ai-graph .tb-svg { width: min(100%, calc(100svh - var(--tb-top-h) - 236px)); }
+.is-present .tb-ai-graph-wrap { display: none; }
+
+.tb-ai-graph-wrap {
+  width: min(100%, 760px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tb-ai-graph-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.tb-ai-graph-modes button { padding: 3px 10px; font-size: 12px; }
+.tb-ai-graph {
+  display: block;
+  width: 100%;
+  height: 92px;
+  border-radius: 10px;
+  border: 1px solid var(--tb-line);
+  cursor: pointer;
+  touch-action: none;
+}
+.tb-ai-graph-bg { fill: #ece4d6; }
+.tb-ai-graph-area { fill: #1d1a17; opacity: 0.88; }
+.tb-ai-graph-line { fill: none; stroke: #e6b877; stroke-width: 1.6; stroke-linejoin: round; }
+.tb-ai-graph-mid { stroke: rgba(160, 120, 70, 0.7); stroke-dasharray: 4 4; stroke-width: 1; }
+.tb-ai-graph-now { stroke: #3fa7ff; stroke-width: 2; }
+.tb-ai-dot { stroke: #fff; stroke-width: 1.2; }
+.tb-ai-dot.is-blunder { fill: #e0443a; }
+.tb-ai-dot.is-mistake { fill: #f08a2c; }
+.tb-ai-dot.is-inaccuracy { fill: #e8c53a; }
+
+.tb-ai {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--tb-line);
+  border-radius: var(--radius-md, 12px);
+  background: var(--tb-chip);
+}
+.tb-ai-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tb-ai-head { margin: 0; font: 700 17px var(--font-heading); color: var(--hero-kaya); }
+.tb-ai-top .button[aria-pressed='true'] { border-color: var(--tb-accent); }
+.tb-ai-body { display: flex; flex-direction: column; gap: 10px; }
+.tb-ai-body[hidden] { display: none; }
+
+.tb-ai-bar {
+  --tb-ai-black: 50%;
+  height: 12px;
+  border-radius: 999px;
+  background: #f1ece3;
+  border: 1px solid var(--tb-line);
+  overflow: hidden;
+}
+.tb-ai-bar span {
+  display: block;
+  height: 100%;
+  width: var(--tb-ai-black);
+  background: #1a1714;
+  transition: width 0.3s ease;
+}
+.tb-ai-pcts {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -4px 0 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.tb-ai-lead { color: var(--text-primary); font-weight: 600; text-align: center; }
+
+.tb-ai-verdict {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  background: var(--tb-chip);
+  border-left: 3px solid #5aa86a;
+}
+.tb-ai-verdict.is-inaccuracy { border-left-color: #e8c53a; }
+.tb-ai-verdict.is-mistake { border-left-color: #f08a2c; }
+.tb-ai-verdict.is-blunder { border-left-color: #e0443a; }
+
+.tb-ai-moves-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.tb-ai-cols { font-weight: 400; font-size: 12px; }
+.tb-ai-moves { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.tb-ai-move {
+  display: grid;
+  grid-template-columns: 3.2em 1fr 4em 3.6em;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--tb-chip);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.tb-ai-move:hover, .tb-ai-move[aria-pressed='true'] { background: var(--tb-chip-hover); border-color: var(--tb-line); }
+.tb-ai-move:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.tb-ai-moves li:first-child .tb-ai-move b { color: #3fa7ff; }
+.tb-ai-move-l, .tb-ai-move-v { text-align: right; color: var(--text-secondary); }
+
+.tb-ai-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.tb-ai-status { margin: 0; font-size: 12.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+/* Tahta üzerindeki aday hamleler ve alan tahmini */
+.tb-ai-layer { pointer-events: none; }
+.tb-ai-cand { stroke-width: 2; opacity: 0.92; }
+.tb-ai-cand.is-best { fill: #3fa7ff; stroke: #0f5fa8; }
+.tb-ai-cand.is-good { fill: #6cc070; stroke: #2f7a35; }
+.tb-ai-cand.is-ok { fill: #e8c53a; stroke: #9a7d12; }
+.tb-ai-cand.is-bad { fill: #ef8a64; stroke: #a3452a; }
+.tb-ai-cand-w, .tb-ai-cand-l {
+  text-anchor: middle;
+  dominant-baseline: central;
+  fill: #10161d;
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+.tb-ai-cand-w { font-size: 14px; font-weight: 700; }
+.tb-ai-cand-l { font-size: 10px; font-weight: 600; }
+.tb-ai-pv { opacity: 0.82; }
+.tb-own--black { fill: #111; }
+.tb-own--white { fill: #fff; stroke: rgba(0, 0, 0, 0.35); stroke-width: 0.8; }
+
+@media (max-width: 900px) {
+  .tb-stage.has-ai-graph .tb-svg { width: 100%; }
+  .tb-ai-graph { height: 76px; }
 }

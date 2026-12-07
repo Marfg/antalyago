@@ -6,18 +6,16 @@
  * oynat ve indir.
  * Kademe 2: işaret araçları (TR/SQ/CR/MA/LB/AR/LN), yorum ve konum adı
  * yazma, oyun bilgisi, tarayıcıda otomatik kayıt, ders pozisyonları kütüphanesi.
- * Kademe 3: Ders Defteri — konumları ders adımı yap (Anlatım/İzlet/Soru/Serbest),
- * soru cevaplarını Doğru/Yanlış işaretle, dersi öğrenci gibi oyna.
+ * Kademe 4: Sınıf Sahnesi — tam ekran sunum, kalem, canlı varyasyon, kayıt.
+ * AI analizi: tarayıcıdaki KataGo ile kazanma grafiği, hata işaretleri, en iyi hamleler.
  */
 
-import { GameTree, moveOf, decodeSGFBytes, stringifySGF, SgfError } from '../core/gameTree.js?v=2026-12-07.k3';
-import { BoardView, coordLabel } from './boardView.js?v=2026-12-07.k3';
-import { TreeView } from './treeView.js?v=2026-12-07.k3';
-import { LIBRARY } from './library.js?v=2026-12-07.k3';
-import { createLessonPlayer } from './lessonPlayer.js?v=2026-12-07.k3';
-import {
-  stepTypeOf, setStepType, lessonSteps, answersOf, setVerdict, lessonIssues, STEP_LABELS, STEP_HINTS,
-} from '../core/lesson.js?v=2026-12-07.k3';
+import { GameTree, moveOf, decodeSGFBytes, stringifySGF, SgfError } from '../core/gameTree.js?v=2026-12-08.ai';
+import { BoardView, coordLabel } from './boardView.js?v=2026-12-08.ai';
+import { TreeView } from './treeView.js?v=2026-12-08.ai';
+import { LIBRARY } from './library.js?v=2026-12-08.ai';
+import { createPresenter } from './presenter.js?v=2026-12-08.ai';
+import { createAnalysis } from './analysis.js?v=2026-12-08.ai';
 
 const $ = id => document.getElementById(id);
 const COLOR_TR = { black: 'Siyah', white: 'Beyaz' };
@@ -52,22 +50,38 @@ const state = {
   timer: 0,
 };
 
-const board = new BoardView($('tb-board'), { onPoint: onBoardPoint });
+const board = new BoardView($('tb-board'), { onPoint: onBoardPoint, onHover: p => ai.hover(p) });
 const treeView = new TreeView($('tb-tree'), { onSelect: node => { stopAutoplay(); goTo(node); } });
-const player = createLessonPlayer({
+const presentEls = {
+  root: $('tb-present'), kicker: $('tb-present-kicker'), title: $('tb-present-title'), moveLine: $('tb-present-move'),
+  text: $('tb-present-text'), note: $('tb-present-note'),
+  first: $('tb-present-first'), last: $('tb-present-last'),
+  prev: $('tb-present-prev'), next: $('tb-present-next'), liveReset: $('tb-present-live-reset'),
+  pen: $('tb-present-pen'), inks: [...document.querySelectorAll('[data-ink]')], undo: $('tb-present-undo'), clear: $('tb-present-clear'),
+  record: $('tb-present-record'), recordLabel: $('tb-present-record-label'), recTime: $('tb-present-rec-time'),
+  fullscreen: $('tb-present-fullscreen'), exit: $('tb-present-exit'),
+};
+const presenter = createPresenter({ board, els: presentEls, onExit: exitPresent });
+const ai = createAnalysis({
   board,
   els: {
-    root: $('tb-player'), kicker: $('tb-player-kicker'), title: $('tb-player-title'), text: $('tb-player-text'),
-    feedback: $('tb-player-feedback'), progress: $('tb-player-progress'),
-    prev: $('tb-player-prev'), next: $('tb-player-next'), retry: $('tb-player-retry'), hintBtn: $('tb-player-hint'), exit: $('tb-player-exit'),
+    toggle: $('tb-ai-toggle'), body: $('tb-ai-body'), status: $('tb-ai-status'),
+    bar: $('tb-ai-bar'), blackPct: $('tb-ai-black'), whitePct: $('tb-ai-white'), lead: $('tb-ai-lead'),
+    verdict: $('tb-ai-verdict'), movesWrap: $('tb-ai-moves-wrap'), movesHead: $('tb-ai-moves-head'), moves: $('tb-ai-moves'),
+    own: $('tb-ai-own'), deeper: $('tb-ai-deeper'), graphWrap: $('tb-ai-graph-wrap'), graph: $('tb-ai-graph'),
+    graphModes: [...document.querySelectorAll('[data-ai-graph]')],
   },
-  onExit: exitLesson,
+  getTree: () => state.tree,
+  getCurrent: () => state.current,
+  goTo: node => { stopAutoplay(); goTo(node); },
+  rerender: () => render(),
+  paused: () => presenter.active,
 });
 
 // ── Yükleme ───────────────────────────────────────────────────────
 
 function setGames(games, fileName = '') {
-  if (player.active) { player.stop(); exitLesson(); }
+  if (presenter.active) presenter.exit();
   state.games = games;
   state.fileName = fileName;
   state.dirty = false;
@@ -116,9 +130,7 @@ function loadText(text, fileName = '') {
   setGames(games, fileName);
   const g = state.tree;
   const count = countNodes(g.root);
-  const steps = lessonSteps(g).length;
-  const tail = steps ? `Bu bir ders (${steps} adım): "Öğrenci gibi dene" ile oyna.` : "→ ile ilerle ya da Oynat'a bas.";
-  message(`${fileName || 'SGF'} yüklendi: ${g.size}×${g.size}${games.length > 1 ? `, ${games.length} oyun` : ''}, ${count} düğüm. ${tail}`, 'success');
+  message(`${fileName || 'SGF'} yüklendi: ${g.size}×${g.size}${games.length > 1 ? `, ${games.length} oyun` : ''}, ${count} düğüm. → ile ilerle ya da Oynat'a bas.`, 'success');
   return true;
 }
 
@@ -356,7 +368,7 @@ function onMarkPoint(x, y) {
 }
 
 function onBoardPoint(x, y, { alt = false } = {}) {
-  if (player.active) { if (!alt) player.onPoint(x, y); return; }
+  if (presenter.active) { if (!alt) presenter.onPoint(x, y); return; }
   stopAutoplay();
   const tree = state.tree;
   if (state.mode === 'mark') {
@@ -477,7 +489,7 @@ function formatResult(raw) {
 }
 
 function render() {
-  if (player.active) return;
+  if (presenter.active) return;
   const tree = state.tree;
   const node = state.current;
   const s = tree.stateAt(node);
@@ -539,7 +551,7 @@ function render() {
   $('tb-promote').disabled = !node.parent || isMainLine(node);
   $('tb-pass').disabled = state.mode !== 'play';
 
-  renderLesson(node);
+  ai.update(nextOf);
 
   treeView.setCurrent(node);
   // Konum da kaydedilsin ki sayfa yenilenince aynı hamleye dönülsün.
@@ -637,177 +649,31 @@ $('tb-info-dialog').addEventListener('close', () => {
   edited(state.current, false);
 });
 
-// ── Ders Defteri ──────────────────────────────────────────────────
+// ── Sınıf Sahnesi ─────────────────────────────────────────────────
 
-const LETTER_COLOR = { black: 'Siyah', white: 'Beyaz' };
-
-function renderLesson(node) {
-  const tree = state.tree;
-  const type = stepTypeOf(node);
-  const select = $('tb-step-type');
-  select.value = type ?? '';
-  $('tb-step-hint').textContent = type ? STEP_HINTS[type] : 'Bu konumu derse eklemek için bir adım türü seç. Adımlar ana yol sırasıyla oynatılır.';
-
-  // Soru cevapları
-  const answersWrap = $('tb-answers');
-  const list = $('tb-answer-list');
-  list.replaceChildren();
-  answersWrap.hidden = type !== 'soru';
-  if (type === 'soru') {
-    const answers = answersOf(tree, node);
-    if (!answers.length) {
-      const li = document.createElement('li');
-      li.className = 'tb-answer-empty';
-      li.textContent = 'Henüz cevap yok. Sırayla aracıyla bu konumdan doğru hamleyi oyna, sonra buraya dön; yanlış cevapları da ayrı dal olarak oynayabilirsin.';
-      list.appendChild(li);
-    }
-    for (const a of answers) list.appendChild(answerRow(a));
-  }
-
-  // Adım listesi
-  const steps = lessonSteps(tree);
-  const ol = $('tb-steps');
-  ol.replaceChildren();
-  ol.hidden = !steps.length;
-  steps.forEach((s, i) => {
-    const li = document.createElement('li');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = `tb-step-card${s === node ? ' is-current' : ''}`;
-    b.dataset.type = stepTypeOf(s);
-    const num = document.createElement('span');
-    num.className = 'tb-step-num';
-    num.textContent = String(i + 1);
-    const label = document.createElement('span');
-    label.className = 'tb-step-label';
-    label.textContent = tree.textOf(s).name || STEP_LABELS[stepTypeOf(s)];
-    const kind = document.createElement('span');
-    kind.className = 'tb-step-kind';
-    kind.textContent = STEP_LABELS[stepTypeOf(s)];
-    b.append(num, label, kind);
-    b.addEventListener('click', () => { stopAutoplay(); goTo(s); });
-    li.appendChild(b);
-    ol.appendChild(li);
-  });
-
-  // Sorunlar
-  const issues = lessonIssues(tree);
-  const ul = $('tb-issues');
-  ul.replaceChildren();
-  ul.hidden = !issues.length;
-  for (const is of issues) {
-    const li = document.createElement('li');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'tb-issue';
-    b.textContent = is.text;
-    b.addEventListener('click', () => goTo(is.node));
-    li.appendChild(b);
-    ul.appendChild(li);
-  }
-  $('tb-lesson-try').disabled = !steps.length;
-}
-
-function answerRow(a) {
-  const li = document.createElement('li');
-  li.className = `tb-answer is-${a.verdict}`;
-  const head = document.createElement('div');
-  head.className = 'tb-answer-head';
-  const go = document.createElement('button');
-  go.type = 'button';
-  go.className = 'tb-answer-move';
-  const dot = document.createElement('span');
-  dot.className = `tb-dot tb-dot--${a.move.color}`;
-  go.append(dot, `${LETTER_COLOR[a.move.color]} ${a.move.pass ? 'pas' : coordLabel(a.move.x, a.move.y, state.tree.size)}`);
-  go.title = 'Bu cevaba git';
-  go.addEventListener('click', () => goTo(a.node));
-  const seg = document.createElement('div');
-  seg.className = 'tb-seg tb-verdict';
-  seg.setAttribute('role', 'radiogroup');
-  seg.setAttribute('aria-label', 'Cevap değerlendirmesi');
-  for (const [v, text] of [['correct', 'Doğru'], ['wrong', 'Yanlış']]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.setAttribute('role', 'radio');
-    b.dataset.verdict = v;
-    b.setAttribute('aria-checked', String(a.verdict === v));
-    b.textContent = text;
-    b.addEventListener('click', () => {
-      setVerdict(a.node, v);
-      edited(state.current);
-    });
-    seg.appendChild(b);
-  }
-  head.append(go, seg);
-  if (!a.marked) {
-    const auto = document.createElement('span');
-    auto.className = 'tb-answer-auto';
-    auto.textContent = 'varsayılan';
-    auto.title = 'Henüz işaretlenmedi; ilk cevap doğru sayılıyor.';
-    head.appendChild(auto);
-  }
-  const fb = document.createElement('input');
-  fb.type = 'text';
-  fb.className = 'tb-answer-feedback';
-  fb.maxLength = 300;
-  fb.value = a.feedback;
-  fb.placeholder = a.verdict === 'correct' ? 'Doğru cevapta gösterilecek mesaj (ör. Aferin!)' : 'Yanlış cevapta gösterilecek mesaj';
-  fb.setAttribute('aria-label', 'Geri bildirim');
-  fb.addEventListener('input', () => {
-    state.tree.setText(a.node, { comment: fb.value });
-    state.dirty = true;
-    treeView.updateFlags(a.node);
-    scheduleAutosave();
-  });
-  li.append(head, fb);
-  if (a.verdict === 'wrong' && !a.node.children.length) {
-    const tip = document.createElement('p');
-    tip.className = 'tb-answer-tip';
-    tip.textContent = 'İstersen bu cevaba gidip rakibin cezalandıran hamlesini oyna; öğrenciye otomatik gösterilir.';
-    li.appendChild(tip);
-  }
-  return li;
-}
-
-$('tb-step-type').addEventListener('change', e => {
-  setStepType(state.current, e.target.value || null);
-  edited(state.current);
-});
-
-function enterLesson(fromNode) {
+function enterPresent({ fullscreen = true } = {}) {
   stopAutoplay();
   state.pending = null;
-  const steps = lessonSteps(state.tree);
-  const from = steps.includes(fromNode) ? fromNode : steps[0];
-  if (!player.start(state.tree, from)) {
-    message('Bu dosyada ders adımı yok. Önce bir konumu "Ders adımı" bölümünden adım yap.', 'warning');
-    return false;
-  }
-  $('tb-drop').classList.add('is-lesson');
-  document.body.classList.add('is-lesson');
+  $('tb-drop').classList.add('is-present');
+  document.body.classList.add('is-present');
   $('tb-panel').hidden = true;
-  return true;
+  presenter.start(state.tree, state.current, { fullscreen });
 }
 
-function exitLesson() {
-  $('tb-drop').classList.remove('is-lesson');
-  document.body.classList.remove('is-lesson');
+function exitPresent(node) {
+  $('tb-drop').classList.remove('is-present');
+  document.body.classList.remove('is-present');
   $('tb-panel').hidden = false;
-  if (new URLSearchParams(location.search).get('mod') === 'ders') {
+  if (new URLSearchParams(location.search).get('mod') === 'sunum') {
     const url = new URL(location.href);
     url.searchParams.delete('mod');
     history.replaceState(null, '', url);
   }
-  render();
+  // Editör sunumun kaldığı konumdan devam eder.
+  if (node) goTo(node); else render();
 }
 
-$('tb-lesson-try').addEventListener('click', () => {
-  const steps = lessonSteps(state.tree);
-  // Bulunduğun konum bir adımsa ya da bir adımın içindeyse oradan başla.
-  let from = null;
-  for (let n = state.current; n && !from; n = n.parent) if (steps.includes(n)) from = n;
-  enterLesson(from);
-});
+$('tb-present-open').addEventListener('click', () => enterPresent());
 
 // Kütüphane
 function buildLibrary() {
@@ -843,7 +709,8 @@ $('tb-library-open').addEventListener('click', () => { buildLibrary(); $('tb-lib
 
 document.addEventListener('keydown', e => {
   if (e.target.closest?.('input, textarea, select, dialog') || e.altKey || e.ctrlKey || e.metaKey) return;
-  if (player.active) { if (player.keydown(e)) e.preventDefault(); return; }
+  if (presenter.active) { if (presenter.keydown(e)) e.preventDefault(); return; }
+  if (ai.keydown(e)) { e.preventDefault(); return; }
   const map = {
     ArrowLeft: back, ArrowRight: forward, Home: toStart, End: toEnd,
     ArrowUp: () => sibling(-1), ArrowDown: () => sibling(1),
@@ -927,8 +794,10 @@ async function start() {
     message('19×19 boş tahta. Boyut seçip "Yeni tahta" de, ya da bir SGF aç, yapıştır, sürükleyip bırak ya da Kütüphane\'den seç.');
   }
   state.ready = true;
-  // tahta.html?mod=ders&sgf=… dersi doğrudan öğrenci modunda açar.
-  if (new URLSearchParams(location.search).get('mod') === 'ders' && lessonSteps(state.tree).length) enterLesson(null);
+  if (ai.wanted) ai.setActive(true);
+  // tahta.html?mod=sunum&sgf=… doğrudan sunumda açar. Tam ekran kullanıcı
+  // hareketi ister; bağlantıyla açılınca F ya da düğmeyle geçilir.
+  if (new URLSearchParams(location.search).get('mod') === 'sunum') enterPresent({ fullscreen: false });
 }
 
 start();

@@ -25,10 +25,4 @@ export const LIBRARY = Object.freeze([
       { title: 'Canlı gruplar (iki göz) — 1. adım', path: 'formations/b2-temel-teknikler/l7-canli-gruplar/1. adım.sgf', size: 19 },
     ],
   },
-  {
-    group: 'Örnek dersler',
-    items: [
-      { title: 'Atari ve taş alma (ders)', path: 'tahta/dersler/atari-ve-tas-alma.sgf', size: 9 },
-    ],
-  },
 ]);
