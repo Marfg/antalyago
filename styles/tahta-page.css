@@ -569,6 +569,50 @@ body.is-present .tb-svg { width: min(100%, calc(100svh - 32px)); }
 .tb-ai-graph-line { fill: none; stroke: #e6b877; stroke-width: 1.6; stroke-linejoin: round; }
 .tb-ai-graph-mid { stroke: rgba(160, 120, 70, 0.7); stroke-dasharray: 4 4; stroke-width: 1; }
 .tb-ai-graph-now { stroke: #3fa7ff; stroke-width: 2; }
+.tb-ai-graph-guide { stroke: rgba(160, 120, 70, 0.3); stroke-width: 1; }
+.tb-ai-graph-tick { font: 500 10px system-ui, sans-serif; fill: #a08a6c; }
+.tb-ai-graph-hover { stroke: #7a5aa8; stroke-width: 1; stroke-dasharray: 3 3; }
+.tb-ai-graph-hdot { fill: #e6b877; stroke: #1d1a17; stroke-width: 1.5; }
+.tb-ai-graph-row { display: flex; gap: 8px; align-items: stretch; }
+.tb-ai-graph-box { position: relative; flex: 1; min-width: 0; }
+.tb-ai-graph-players {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 82px;
+  flex: none;
+}
+.tb-ai-gp {
+  display: flex;
+  flex-direction: column;
+  padding: 3px 7px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.tb-ai-gp span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-ai-gp b { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tb-ai-gp.is-white { background: #f4eee4; color: #1d1a17; }
+.tb-ai-gp.is-black { background: #0b0b0b; color: #f4eee4; border: 1px solid #4a4238; }
+.tb-ai-graph-tip {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  z-index: 2;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid #5a4f42;
+  background: #2b2621;
+  color: #f4eee4;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tb-ai-graph-tip b { font-weight: 600; }
+.tb-ai-graph-tip .is-blunder { color: #f09595; }
+.tb-ai-graph-tip .is-mistake { color: #fac775; }
+.tb-ai-graph-tip .is-inaccuracy { color: #f0dc8a; }
 .tb-ai-dot { stroke: #fff; stroke-width: 1.2; }
 .tb-ai-dot.is-blunder { fill: #e0443a; }
 .tb-ai-dot.is-mistake { fill: #f08a2c; }
@@ -686,4 +730,7 @@ body.is-present .tb-svg { width: min(100%, calc(100svh - 32px)); }
 @media (max-width: 900px) {
   .tb-stage.has-ai-graph .tb-svg { width: 100%; }
   .tb-ai-graph { height: 76px; }
+  .tb-ai-graph-players { width: 64px; }
+  .tb-ai-gp { padding: 2px 6px; font-size: 10px; }
+  .tb-ai-gp b { font-size: 12px; }
 }
