@@ -7,9 +7,9 @@
  * dersi sesiyle birlikte kaydeder.
  */
 
-import { ScratchBoard } from '../core/scratchBoard.js?v=2026-12-08.ai';
-import { coordLabel } from './boardView.js?v=2026-12-08.ai';
-import { createRecorder, canRecord } from './recorder.js?v=2026-12-08.ai';
+import { ScratchBoard } from '../core/scratchBoard.js?v=2026-12-08.ld';
+import { coordLabel } from './boardView.js?v=2026-12-08.ld';
+import { createRecorder, canRecord } from './recorder.js?v=2026-12-08.ld';
 
 const NS = 'http://www.w3.org/2000/svg';
 const COLOR_TR = { black: 'Siyah', white: 'Beyaz' };

@@ -7,7 +7,7 @@
  * çizilir.
  */
 
-import { moveOf, hasSetup } from '../core/gameTree.js?v=2026-12-08.ai';
+import { moveOf, hasSetup } from '../core/gameTree.js?v=2026-12-08.ld';
 
 const NS = 'http://www.w3.org/2000/svg';
 const DX = 26;      // sütun aralığı
