@@ -15,9 +15,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&family=Noto+Serif:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles/design-system.css?v=2026-12-08.ld">
-  <link rel="stylesheet" href="styles/theme-compat.css?v=2026-12-08.ld">
-  <link rel="stylesheet" href="styles/tahta-page.css?v=2026-12-08.ld">
+  <link rel="stylesheet" href="styles/design-system.css?v=2026-12-08.gr">
+  <link rel="stylesheet" href="styles/theme-compat.css?v=2026-12-08.gr">
+  <link rel="stylesheet" href="styles/tahta-page.css?v=2026-12-08.gr">
 </head>
 <body class="page-shell app-shell-theme tahta-page">
   <a class="skip-link" href="#tb-panel">Tahta denetimlerine geç</a>
@@ -85,7 +85,16 @@
             <button type="button" role="radio" data-ai-graph="score" aria-checked="false">Puan</button>
           </div>
         </div>
-        <svg class="tb-ai-graph" id="tb-ai-graph" role="img" aria-label="Siyahın kazanma şansı, hamle hamle. Tıkla ya da sürükle: o hamleye git."></svg>
+        <div class="tb-ai-graph-row">
+          <div class="tb-ai-graph-players" aria-live="polite">
+            <div class="tb-ai-gp is-white"><span id="tb-ai-gp-wname">Beyaz</span><b id="tb-ai-gp-w">–</b></div>
+            <div class="tb-ai-gp is-black"><span id="tb-ai-gp-bname">Siyah</span><b id="tb-ai-gp-b">–</b></div>
+          </div>
+          <div class="tb-ai-graph-box">
+            <svg class="tb-ai-graph" id="tb-ai-graph" role="img" aria-label="Siyahın kazanma şansı, hamle hamle. Tıkla ya da sürükle: o hamleye git."></svg>
+            <div class="tb-ai-graph-tip" id="tb-ai-graph-tip" hidden></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -290,7 +299,7 @@
   </dialog>
 
   <script type="module">
-    import('./tahta/tahtaPage.js?v=2026-12-08.ld').catch(error => {
+    import('./tahta/tahtaPage.js?v=2026-12-08.gr').catch(error => {
       console.error(error);
       document.getElementById('tb-message').textContent = 'Tahta açılamadı. Sayfayı yenileyip tekrar dene.';
     });

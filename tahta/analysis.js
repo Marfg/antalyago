@@ -9,10 +9,10 @@
  * Hiçbir şey sunucuya gitmez; model ilk açılışta bir kez iner (12 MB).
  */
 
-import { coordLabel } from './boardView.js?v=2026-12-08.ld';
-import { winrateLoss } from '../core/analysisSearch.js?v=2026-12-08.ld';
+import { coordLabel } from './boardView.js?v=2026-12-08.gr';
+import { winrateLoss } from '../core/analysisSearch.js?v=2026-12-08.gr';
 
-const WORKER_URL = './workers/analysisEngine.worker.js?v=2026-12-08.ld';
+const WORKER_URL = './workers/analysisEngine.worker.js?v=2026-12-08.gr';
 const BASE_VISITS = 400;
 const SCAN_CHUNK = 48;
 const SEARCH_DELAY = 180;
@@ -93,6 +93,8 @@ export function createAnalysis({ els, board, getTree, getCurrent, goTo, rerender
     pinned: null,         // listede seçilen aday
     ownership: false,
     graphMode: 'winrate',
+    graphHover: -1,       // grafikte üzerine gelinen hamle sırası
+    geo: null,            // son çizimin ölçüleri (üzerine gelme için)
     line: [],
   };
 
@@ -395,7 +397,7 @@ export function createAnalysis({ els, board, getTree, getCurrent, goTo, rerender
   function refreshGraph() {
     const svg = els.graph;
     svg.replaceChildren();
-    if (!a.active) return;
+    if (!a.active) { a.geo = null; a.graphHover = -1; return; }
     const W = Math.max(200, svg.clientWidth || 600);
     const H = Math.max(60, svg.clientHeight || 96);
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -412,6 +414,14 @@ export function createAnalysis({ els, board, getTree, getCurrent, goTo, rerender
       : 4 + (1 - v.winrate) * (H - 8);
 
     svgEl('rect', { x: 0, y: 0, width: W, height: H, class: 'tb-ai-graph-bg' }, svg);
+    // Kılavuzlar: kazanmada %25/%75, puanda ±yarı ölçek.
+    const guides = a.graphMode === 'score'
+      ? [[scale / 2, `+${num(scale / 2, 0)}`], [-scale / 2, `−${num(scale / 2, 0)}`]]
+      : [[0.75, '%75'], [0.25, '%25']];
+    for (const [g] of guides) {
+      const gy = yOf(a.graphMode === 'score' ? { lead: g } : { winrate: g });
+      svgEl('line', { x1: 0, x2: W, y1: gy, y2: gy, class: 'tb-ai-graph-guide' }, svg);
+    }
     svgEl('line', { x1: 0, x2: W, y1: H / 2, y2: H / 2, class: 'tb-ai-graph-mid' }, svg);
 
     // Bilinen noktalar arasında kesintisiz çizgi; boşluklar atlanır.
@@ -435,9 +445,70 @@ export function createAnalysis({ els, board, getTree, getCurrent, goTo, rerender
       dot.appendChild(t);
     }
 
+    // Kılavuz yazıları çizginin üstünde kalsın.
+    for (const [g, label] of guides) {
+      const gy = yOf(a.graphMode === 'score' ? { lead: g } : { winrate: g });
+      svgEl('text', { x: W - 5, y: gy - 3, 'text-anchor': 'end', class: 'tb-ai-graph-tick' }, svg).textContent = label;
+    }
+
     const at = line.indexOf(getCurrent());
     if (at >= 0) svgEl('line', { x1: xAt(at), x2: xAt(at), y1: 0, y2: H, class: 'tb-ai-graph-now' }, svg);
+    const hoverLine = svgEl('line', { y1: 0, y2: H, class: 'tb-ai-graph-hover', visibility: 'hidden' }, svg);
+    const hoverDot = svgEl('circle', { r: 4, class: 'tb-ai-graph-hdot', visibility: 'hidden' }, svg);
+    a.geo = { W, xAt, yOf, vals, tree, at, hoverLine, hoverDot };
     svg.dataset.count = String(n);
+    showGraphPoint();
+  }
+
+  /** Grafiğin yanındaki oyuncu kutuları ve üzerine gelme kutusu. */
+  function showGraphPoint() {
+    const g = a.geo;
+    const info = getTree().info();
+    els.gpBName.textContent = info.black || COLOR_TR.black;
+    els.gpWName.textContent = info.white || COLOR_TR.white;
+    els.gpBName.title = `Siyah${info.black ? ` · ${info.black}` : ''}`;
+    els.gpWName.title = `Beyaz${info.white ? ` · ${info.white}` : ''}`;
+    if (!g) return;
+    const hovering = a.graphHover >= 0 && a.graphHover < g.vals.length;
+    const i = hovering ? a.graphHover : g.at;
+    const v = i >= 0 ? g.vals[i] : null;
+    if (!v) {
+      els.gpB.textContent = els.gpW.textContent = '–';
+    } else if (a.graphMode === 'score') {
+      els.gpB.textContent = `${v.lead >= 0 ? '+' : '−'}${num(Math.abs(v.lead))}`;
+      els.gpW.textContent = `${v.lead <= 0 ? '+' : '−'}${num(Math.abs(v.lead))}`;
+    } else {
+      els.gpB.textContent = `%${num(v.winrate * 100, 0)}`;
+      els.gpW.textContent = `%${num((1 - v.winrate) * 100, 0)}`;
+    }
+
+    for (const el of [g.hoverLine, g.hoverDot]) el.setAttribute('visibility', hovering ? 'visible' : 'hidden');
+    els.graphTip.hidden = !hovering;
+    if (!hovering) return;
+    const x = g.xAt(i);
+    g.hoverLine.setAttribute('x1', x);
+    g.hoverLine.setAttribute('x2', x);
+    if (v) { g.hoverDot.setAttribute('cx', x); g.hoverDot.setAttribute('cy', g.yOf(v)); }
+    else g.hoverDot.setAttribute('visibility', 'hidden');
+
+    const node = a.line[i];
+    const st = g.tree.stateAt(node);
+    const m = g.tree.moveAt(node);
+    const head = m ? `${st.moveNumber}. hamle · ${COLOR_TR[m.color]} ${m.pass ? 'pas' : coordLabel(m.x, m.y, g.tree.size)}` : 'Başlangıç';
+    const rows = [`<b>${head}</b>`];
+    if (v) {
+      rows.push(`Siyah ${pct(v.winrate)} · Beyaz ${pct(1 - v.winrate)}`);
+      rows.push(Math.abs(v.lead) < 0.5 ? 'Puanlar başa baş' : `${v.lead > 0 ? 'Siyah' : 'Beyaz'} ${num(Math.abs(v.lead))} puan önde`);
+      const prev = i > 0 ? g.vals[i - 1] : null;
+      const kind = m && prev ? mistakeOf(winrateLoss(m.color, prev.winrate, v.winrate)) : null;
+      if (kind) rows.push(`<span class="is-${kind.cls}">${kind.label}</span>`);
+    } else rows.push('Henüz taranmadı');
+    els.graphTip.innerHTML = rows.join('<br>');
+    // Kutuyu imlecin yanına koy, kenardan taşırma.
+    const r = els.graph.getBoundingClientRect();
+    const px = (x * r.width) / g.W;
+    const tw = els.graphTip.offsetWidth;
+    els.graphTip.style.left = `${px + 12 + tw <= r.width ? px + 12 : Math.max(0, px - 12 - tw)}px`;
   }
 
   function graphIndex(e) {
@@ -456,9 +527,19 @@ export function createAnalysis({ els, board, getTree, getCurrent, goTo, rerender
     if (i >= 0) goTo(a.line[i]);
   });
   els.graph.addEventListener('pointermove', e => {
-    if (!dragging) return;
     const i = graphIndex(e);
-    if (i >= 0 && a.line[i] !== getCurrent()) goTo(a.line[i]);
+    if (dragging) {
+      if (i >= 0 && a.line[i] !== getCurrent()) goTo(a.line[i]);
+      return;
+    }
+    if (e.pointerType !== 'mouse' || i === a.graphHover) return;
+    a.graphHover = i;
+    showGraphPoint();
+  });
+  els.graph.addEventListener('pointerleave', () => {
+    if (a.graphHover < 0) return;
+    a.graphHover = -1;
+    showGraphPoint();
   });
   els.graph.addEventListener('pointerup', () => { dragging = false; });
   els.graph.addEventListener('pointercancel', () => { dragging = false; });
