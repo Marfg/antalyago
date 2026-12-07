@@ -51,10 +51,11 @@ export class BoardView {
     this._defs();
     this.staticLayer = el('g', {}, this.svg);
     this.dynLayer = el('g', {}, this.svg);
+    this.aiLayer = el('g', { class: 'tb-ai-layer' }, this.svg);
     this.ghostLayer = el('g', { class: 'tb-ghost-layer' }, this.svg);
 
     this.svg.addEventListener('pointermove', e => this._move(e));
-    this.svg.addEventListener('pointerleave', () => { this.hover = null; this._drawGhost(); });
+    this.svg.addEventListener('pointerleave', () => { this.hover = null; this._drawGhost(); this.handlers.onHover?.(null); });
     this.svg.addEventListener('click', e => {
       const p = this._pointFromEvent(e);
       if (p) this.handlers.onPoint(p.x, p.y);
@@ -130,6 +131,7 @@ export class BoardView {
     this._view = view;
     const g = this.dynLayer;
     g.replaceChildren();
+    this.aiLayer.replaceChildren(); // analiz katmanı her konumda yeniden verilir
     const r = CELL * 0.47;
     const { board, markers } = view;
 
@@ -244,6 +246,46 @@ export class BoardView {
     if (same || (!p && !this.hover)) return;
     this.hover = p;
     this._drawGhost();
+    this.handlers.onHover?.(p);
+  }
+
+  /**
+   * AI analizi katmanı (tahta/analysis.js). null → temizle.
+   * @param {{candidates:{x,y,tone,label,sub}[], ownership:Float32Array|null, pv:{x,y,color,n}[]|null}|null} ai
+   */
+  setAnalysis(ai) {
+    const g = this.aiLayer;
+    g.replaceChildren();
+    if (!ai || !this.size || !this._view) return;
+    const board = this._view.board;
+    if (ai.ownership && ai.ownership.length === this.size * this.size) {
+      for (let y = 0; y < this.size; y++) for (let x = 0; x < this.size; x++) {
+        const o = ai.ownership[y * this.size + x];
+        if (Math.abs(o) < 0.2) continue;
+        const side = CELL * (0.18 + 0.22 * Math.abs(o));
+        el('rect', {
+          x: this.px(x) - side / 2, y: this.px(y) - side / 2, width: side, height: side,
+          class: `tb-own tb-own--${o > 0 ? 'black' : 'white'}`, opacity: (0.35 + 0.55 * Math.abs(o)).toFixed(2),
+        }, g);
+      }
+    }
+    for (const c of ai.candidates) {
+      if (board.colorAt(c.x, c.y)) continue;
+      const cx = this.px(c.x);
+      const cy = this.px(c.y);
+      el('circle', { cx, cy, r: CELL * 0.45, class: `tb-ai-cand is-${c.tone}` }, g);
+      const t = el('text', { x: cx, y: cy - CELL * 0.08, class: 'tb-ai-cand-w' }, g);
+      t.textContent = c.label;
+      const s = el('text', { x: cx, y: cy + CELL * 0.22, class: 'tb-ai-cand-l' }, g);
+      s.textContent = c.sub;
+    }
+    for (const p of ai.pv ?? []) {
+      const cx = this.px(p.x);
+      const cy = this.px(p.y);
+      el('circle', { cx, cy, r: CELL * 0.47, fill: `url(#tb-${p.color})`, class: 'tb-ai-pv' }, g);
+      const t = el('text', { x: cx, y: cy, class: `tb-num tb-on-${p.color}${p.n >= 10 ? ' is-long' : ''}` }, g);
+      t.textContent = String(p.n);
+    }
   }
 
   _drawGhost() {
