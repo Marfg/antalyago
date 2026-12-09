@@ -9,10 +9,10 @@
  * Hiçbir şey sunucuya gitmez; model ilk açılışta bir kez iner (12 MB).
  */
 
-import { coordLabel } from './boardView.js?v=2026-12-08.gr';
-import { winrateLoss } from '../core/analysisSearch.js?v=2026-12-08.gr';
+import { coordLabel } from './boardView.js?v=2026-12-10.cp';
+import { winrateLoss } from '../core/analysisSearch.js?v=2026-12-10.cp';
 
-const WORKER_URL = './workers/analysisEngine.worker.js?v=2026-12-08.gr';
+const WORKER_URL = './workers/analysisEngine.worker.js?v=2026-12-10.cp';
 const BASE_VISITS = 400;
 const SCAN_CHUNK = 48;
 const SEARCH_DELAY = 180;

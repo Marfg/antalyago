@@ -211,7 +211,14 @@ export class GameTree {
       return m && !m.pass && m.color === color && m.x === x && m.y === y;
     });
     if (existing) return { node: existing };
-    const check = isValidMove(this.stateAt(node).board, x, y, color);
+    const st = this.stateAt(node);
+    let board = st.board;
+    // Ko yalnız rakibi bağlar: aynı renk (PL ile) yeniden oynuyorsa ko noktası serbest.
+    if (board.koPoint && st.lastMove?.color === color) {
+      board = board.clone();
+      board.koPoint = null;
+    }
+    const check = isValidMove(board, x, y, color);
     if (!check.valid) return { error: check.reason };
     return { node: this._addChild(node, { [COLOR_KEY[color]]: [pointToSgf(x, y)] }) };
   }
@@ -256,6 +263,39 @@ export class GameTree {
     }
     this.invalidate();
     return target;
+  }
+
+  /**
+   * Diz modunda kurala uygun taş koyma: (x,y)'ye `color` konur (taş varsa rengi
+   * değişir). Son nefesini kaybeden rakip gruplar tahtadan alınır (AE olarak
+   * yazılır); konan taşın grubu nefessiz kalıyorsa ve hiçbir şey alınmıyorsa
+   * işlem reddedilir. Ağaç ancak işlem geçerliyse değişir.
+   * @returns {{node?:object, captured?:{x:number,y:number}[], error?:'SUICIDE'|'OUT_OF_BOUNDS'}}
+   */
+  placeSetupStone(node, x, y, color) {
+    const board = this.stateAt(node).board.clone();
+    if (!board.isInBounds(x, y)) return { error: 'OUT_OF_BOUNDS' };
+    board.removeStone(x, y);
+    board.placeStone(x, y, color);
+    const opponent = other(color);
+    const captured = [];
+    const seen = new Set();
+    for (const n of board.neighbors(x, y)) {
+      if (board.colorAt(n.x, n.y) !== opponent || seen.has(keyOf(n.x, n.y))) continue;
+      const group = getGroup(board, n.x, n.y);
+      for (const k of group) seen.add(k);
+      if (getLiberties(board, group).size) continue;
+      for (const k of group) {
+        const [cx, cy] = k.split(',').map(Number);
+        captured.push({ x: cx, y: cy });
+      }
+    }
+    for (const c of captured) board.removeStone(c.x, c.y);
+    if (getLiberties(board, getGroup(board, x, y)).size === 0) return { error: 'SUICIDE' };
+
+    const target = this.setStone(node, x, y, color);
+    for (const c of captured) this.setStone(target, c.x, c.y, null);
+    return { node: target, captured };
   }
 
   /** Sıradaki oyuncuyu PL ile belirler. */

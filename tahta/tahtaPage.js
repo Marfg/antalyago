@@ -10,12 +10,12 @@
  * AI analizi: tarayıcıdaki KataGo ile kazanma grafiği, hata işaretleri, en iyi hamleler.
  */
 
-import { GameTree, moveOf, decodeSGFBytes, stringifySGF, SgfError } from '../core/gameTree.js?v=2026-12-08.gr';
-import { BoardView, coordLabel } from './boardView.js?v=2026-12-08.gr';
-import { TreeView } from './treeView.js?v=2026-12-08.gr';
-import { LIBRARY } from './library.js?v=2026-12-08.gr';
-import { createPresenter } from './presenter.js?v=2026-12-08.gr';
-import { createAnalysis } from './analysis.js?v=2026-12-08.gr';
+import { GameTree, moveOf, decodeSGFBytes, stringifySGF, SgfError } from '../core/gameTree.js?v=2026-12-10.cp';
+import { BoardView, coordLabel } from './boardView.js?v=2026-12-10.cp';
+import { TreeView } from './treeView.js?v=2026-12-10.cp';
+import { LIBRARY } from './library.js?v=2026-12-10.cp';
+import { createPresenter } from './presenter.js?v=2026-12-10.cp';
+import { createAnalysis } from './analysis.js?v=2026-12-10.cp';
 
 const $ = id => document.getElementById(id);
 const COLOR_TR = { black: 'Siyah', white: 'Beyaz' };
@@ -389,14 +389,25 @@ function onBoardPoint(x, y, { alt = false } = {}) {
     const tool = alt ? OPPOSITE[state.tool] : state.tool;
     const before = tree.stateAt(state.current).board.colorAt(x, y);
     const color = tool === 'erase' ? null : tool;
-    if (before === color) {
-      // Aynı renkli taşa tıklamak taşı kaldırır (hızlı düzeltme).
-      if (color === null) return;
+    if (before === color || color === null) {
+      // Aynı renkli taşa tıklamak taşı kaldırır (hızlı düzeltme). Kaldırmak hep kurala uygundur.
+      if (before === null) return;
       edited(tree.setStone(state.current, x, y, null));
-    } else {
-      edited(tree.setStone(state.current, x, y, color));
+      message('');
+      return;
     }
-    message('');
+    // Taş koymak kurala bağlı: nefessiz kalan rakip taşlar alınır, intihar reddedilir.
+    const res = tree.placeSetupStone(state.current, x, y, color);
+    if (res.error) {
+      message(res.error === 'SUICIDE'
+        ? `${COLOR_TR[color]} taş buraya konamaz: hiç nefesi kalmaz ve rakip taş da almaz.`
+        : (ERROR_TR[res.error] ?? res.error), 'warning');
+      return;
+    }
+    edited(res.node);
+    message(res.captured.length
+      ? `${res.captured.length} ${COLOR_TR[OPPOSITE[color]].toLowerCase()} taş nefessiz kaldı ve tahtadan alındı.`
+      : '');
     return;
   }
   if (alt) return;
