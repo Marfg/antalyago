@@ -194,6 +194,69 @@ test('diz modu AB/AW/AE yazar ve hamleden sonra ayrı düğüm açar', () => {
   eq(g.stateAt(setupNode).board.colorAt(4, 4), null);
 });
 
+test('diz modu: nefessiz kalan rakip grup alınır, AE yazılır', () => {
+  const g = GameTree.empty(9);
+  g.placeSetupStone(g.root, 0, 0, 'white');
+  g.placeSetupStone(g.root, 1, 0, 'white');
+  g.placeSetupStone(g.root, 0, 1, 'black');
+  g.placeSetupStone(g.root, 2, 0, 'black');
+  const res = g.placeSetupStone(g.root, 1, 1, 'black');
+  eq(res.node, g.root);
+  eq(res.captured.length, 2, 'iki beyaz taş alınmalı');
+  const b = g.stateAt(g.root).board;
+  eq(b.colorAt(0, 0), null);
+  eq(b.colorAt(1, 0), null);
+  eq(g.root.props.AW, undefined, 'kökte alınan taşlar listeden çıkar');
+  eq(g.stateAt(g.root).captures.black, 0, 'diz modunda alınan taş esir sayılmaz');
+  // Hamleden sonra ayrı diz düğümünde alınan taşlar AE olarak yazılır.
+  g.placeSetupStone(g.root, 8, 7, 'white');
+  const m = g.play(g.root, 4, 4, 'black').node;
+  const r1 = g.placeSetupStone(m, 7, 7, 'black');
+  assert(r1.node !== m && r1.node.parent === m, 'hamle düğümünde ayrı diz düğümü');
+  eq(g.placeSetupStone(r1.node, 8, 6, 'black').captured.length, 0, 'beyazın bir nefesi kaldı');
+  const r3 = g.placeSetupStone(r1.node, 8, 8, 'black');
+  eq(r3.node, r1.node);
+  eq(r3.captured.map(c => `${c.x},${c.y}`).join(), '8,7');
+  eq(r3.node.props.AE.join(), 'ih', 'önceki düğümden gelen taş AE ile kalkar');
+  eq(g.stateAt(r3.node).board.colorAt(8, 7), null);
+});
+
+test('diz modu: intihar reddedilir, ağaç değişmez', () => {
+  const g = GameTree.empty(9);
+  for (const [x, y] of [[1, 0], [0, 1], [2, 1], [1, 2]]) g.placeSetupStone(g.root, x, y, 'white');
+  const before = g.toSGF();
+  eq(g.placeSetupStone(g.root, 1, 1, 'black').error, 'SUICIDE');
+  eq(g.toSGF(), before, 'reddedilen taş SGF\'ye girmez');
+  // Hamle düğümünde reddedilirse boş diz düğümü de açılmaz.
+  const m = g.play(g.root, 6, 6, 'black').node;
+  eq(g.placeSetupStone(m, 1, 1, 'black').error, 'SUICIDE');
+  eq(m.children.length, 0);
+  // Beyaz kendi gözüne koyabilir (nefesi var).
+  assert(!g.placeSetupStone(g.root, 1, 1, 'white').error);
+});
+
+test('diz modu: rengi değiştirilen taş da kurala uyar', () => {
+  const g = GameTree.empty(9);
+  g.placeSetupStone(g.root, 0, 0, 'black');
+  g.placeSetupStone(g.root, 1, 0, 'white');
+  g.placeSetupStone(g.root, 0, 2, 'white');
+  // (0,1) siyah: siyah grup 2 taş, nefesi (1,1). Rengi beyaza çevir → (0,0) siyah alınır.
+  g.placeSetupStone(g.root, 0, 1, 'black');
+  const res = g.placeSetupStone(g.root, 0, 1, 'white');
+  eq(res.captured.map(c => `${c.x},${c.y}`).join(), '0,0');
+  eq(g.stateAt(g.root).board.colorAt(0, 1), 'white');
+});
+
+test('ko yalnız rakibi bağlar (PL ile aynı renk tekrar oynarsa)', () => {
+  // Siyah dc ile cc'yi alır (ko). PL[B] ile sıra yine siyahta: cc'yi kendisi doldurabilir.
+  const [r] = parseSGF('(;SZ[9]AB[cb][bc][cd]AW[db][ec][dd][cc];B[dc]PL[B])');
+  const g = new GameTree(r);
+  const n = g.root.children[0];
+  eq(g.stateAt(n).nextColor, 'black');
+  assert(!g.play(n, 2, 2, 'black').error, 'siyah ko noktasını doldurabilmeli');
+  eq(g.play(n, 2, 2, 'white').error, 'KO', 'beyaz için ko sürer');
+});
+
 test('PL ve handikap sırası', () => {
   const [r] = parseSGF('(;SZ[19]HA[2]AB[dd][pp])');
   const g = new GameTree(r);
