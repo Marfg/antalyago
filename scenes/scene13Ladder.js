@@ -1,7 +1,7 @@
-import {mountLadderLesson} from './ladderLessonController.js?v=2026-11-05.robot';
-import {createLadderMotionOverlay} from './ladderMotionOverlay.js?v=2026-11-05.robot';
-import {mountTopicEndControls} from './topicEndControls.js?v=2026-11-05.robot';
-import {mountHelpDrawer} from './lessonHelpDrawer.js?v=2026-11-05.robot';
+import {mountLadderLesson} from './ladderLessonController.js?v=2026-12-10.sayim';
+import {createLadderMotionOverlay} from './ladderMotionOverlay.js?v=2026-12-10.sayim';
+import {mountTopicEndControls} from './topicEndControls.js?v=2026-12-10.sayim';
+import {mountHelpDrawer} from './lessonHelpDrawer.js?v=2026-12-10.sayim';
 let active=null;
 export const scene13Ladder={
  id:'scene-13-ladder',version:1,title:'Merdiven (Shichō)',curriculumRef:{lessonId:'l10',concept:'ladder'},

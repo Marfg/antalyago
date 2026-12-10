@@ -43,8 +43,8 @@
  * Studio Diagnostics bunu bilinen-olmayan concept olarak raporlar (bilinçli,
  * gizlenmeyen boşluk).
  */
-import { CAM, CURRICULUM } from '../core/curriculum.js?v=2026-11-05.robot';
-import { BoardState } from '../core/boardState.js?v=2026-11-05.robot';
+import { CAM, CURRICULUM } from '../core/curriculum.js?v=2026-12-10.sayim';
+import { BoardState } from '../core/boardState.js?v=2026-12-10.sayim';
 
 export const LESSON_ID = 'l6';
 export const STEP_INDEX = 0;

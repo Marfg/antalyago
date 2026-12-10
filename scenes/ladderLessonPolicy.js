@@ -1,6 +1,6 @@
-import {BoardState} from '../core/boardState.js?v=2026-11-05.robot';
-import {applyMove,isValidMove,getGroup,getLiberties} from '../core/ruleEngine.js?v=2026-11-05.robot';
-import {LADDER_SCENARIOS,LADDER_STEPS} from './ladderScenarioData.js?v=2026-11-05.robot';
+import {BoardState} from '../core/boardState.js?v=2026-12-10.sayim';
+import {applyMove,isValidMove,getGroup,getLiberties} from '../core/ruleEngine.js?v=2026-12-10.sayim';
+import {LADDER_SCENARIOS,LADDER_STEPS} from './ladderScenarioData.js?v=2026-12-10.sayim';
 export {LADDER_STEPS};
 export function whiteGroup(board,anchor){
  if(board.colorAt(anchor.x,anchor.y)!=='white')return {stones:[],liberties:[],count:0};

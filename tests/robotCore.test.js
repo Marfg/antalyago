@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { __test } from '../core/goAI.js';
 import { BLACK, WHITE, createGame, finishCounting, illegalReason, passTurn, playMove, pointOf, positionOf, resign, scoreGame, suggestDead, toggleDead } from '../core/robotGame.js';
+import { areaScore, deadGroups, playoutOwnership } from '../core/robotScoring.js';
 import { LADDER, createLadder, gameSettings, loadLadder, recordResult } from '../core/handicapLadder.js';
 import { NET_CHANNELS, buildInputs, komiWave, readOwnership, readPolicy, readWinrate } from '../core/kataFeatures.js';
 import { ROBOT_STRENGTH, chooseRobotMove, estimateLead, searchPosition } from '../core/robotSearch.js';
@@ -85,6 +86,83 @@ await test('ölü taş önerisi ve dokunarak düzeltme sayımı değiştirir', (
   const result = finishCounting(game);
   assert.equal(game.phase, 'over');
   assert.equal(result.black + result.white + 0, cleaned.black + cleaned.white);
+});
+
+await test('sınırı açık bölge sahiplikle sayılır, sınırdaki nokta nötr kalır', () => {
+  // Siyah duvarda (4,4) boşluğu var: kuralla bütün sol alan nötr olurdu.
+  const game = board([
+    '. . . . X O . . .',
+    '. . . . X O . . .',
+    '. . . . X O . . .',
+    '. . . . X O . . .',
+    '. . . . . O . . .',
+    '. . . . X O . . .',
+    '. . . . X O . . .',
+    '. . . . X O . . .',
+    '. . . . X O . . .'], { komi: 6.5 });
+  passTurn(game); passTurn(game);
+  const strict = scoreGame(game);
+  assert.equal(strict.black, 8, 'sahipliksiz yalnız taşlar sayılır');
+  const ownership = new Float32Array(81);
+  for (let y = 0; y < 9; y++) for (let x = 0; x < 9; x++) ownership[pointOf(x, y)] = x < 5 ? 0.95 : -0.95;
+  ownership[pointOf(4, 4)] = 0.1;   // sınır noktası belirsiz
+  suggestDead(game, ownership);
+  const score = scoreGame(game);
+  assert.equal(score.black, 8 + 36, 'sol alan siyaha');
+  assert.equal(score.white, 9 + 27, 'sağ alan beyaza');
+  assert.deepEqual(score.dame, [{ x: 4, y: 4 }], 'yalnız boşluk noktası nötr');
+});
+
+await test('rakip taşa değen boşluk sahiplik ne derse desin nötr kalır', () => {
+  const grid = new Int8Array(9);   // 3×3: X . O
+  grid[0] = BLACK; grid[2] = WHITE;
+  const own = new Float32Array(9).fill(0.9); own[2] = -0.9;
+  const score = areaScore(grid, 3, new Set(), own);
+  assert.ok(score.dame.includes(1), 'iki renge değen nokta dame');
+  assert.ok(score.blackTerritory.includes(3) && !score.blackTerritory.includes(5), 'beyaza değen nokta siyaha verilmez');
+});
+
+await test('ağsız yedek: Monte Carlo ölü taşı bulur, canlıları bırakır, hızlıdır', () => {
+  const game = board([
+    '. . . X O . . . .',
+    '. O . X O . . . .',
+    '. . . X O . . X .',
+    '. . . X O . . . .',
+    '. . X X O O . . .',
+    'X X X O . O O O O',
+    '. . X O . . . . .',
+    '. . X O . . . . .',
+    '. . X O . . . . .']);
+  const start = Date.now();
+  const ownership = playoutOwnership({ grid: game.grid, size: 9, ko: -1, toPlay: BLACK });
+  const ms = Date.now() - start;
+  const dead = deadGroups(game.grid, 9, ownership);
+  assert.ok(dead.has(pointOf(1, 1)), 'siyah alandaki beyaz taş ölü');
+  assert.ok(dead.has(pointOf(7, 2)), 'beyaz alandaki siyah taş ölü');
+  assert.equal(dead.size, 2, 'canlı gruplar ölü sayılmamalı: ' + [...dead]);
+  suggestDead(game, ownership);
+  passTurn(game); passTurn(game);
+  const score = scoreGame(game);
+  assert.equal(score.black + score.white + score.dame.length, 81, 'her nokta bir kez sayılır');
+  assert.ok(ms < 600, 'yedek tahmin yavaş: ' + ms + ' ms');
+  console.log(`    (Monte Carlo sahiplik: ${ms} ms)`);
+});
+
+await test('hakem yalnız ağın kararsız kaldığı grupları değiştirir', () => {
+  const grid = new Int8Array(9);   // 3×3: X . O / . . . / . . X
+  grid[0] = BLACK; grid[2] = WHITE; grid[8] = BLACK;
+  const net = new Float32Array(9);
+  net[0] = 0.9;     // emin: canlı siyah
+  net[2] = 0.1;     // kararsız beyaz
+  net[8] = -0.2;    // kararsız siyah
+  let calls = 0;
+  const second = new Float32Array(9).fill(0.9);   // hakem: her şey siyahın
+  const dead = deadGroups(grid, 3, net, () => { calls++; return second; });
+  assert.equal(calls, 1, 'hakem bir kez çağrılır');
+  assert.deepEqual([...dead], [2], 'yalnız kararsız beyaz ölür; emin ve kararsız siyah canlı kalır');
+  net[2] = -0.9; net[8] = 0.9;
+  deadGroups(grid, 3, net, () => { calls++; return second; });
+  assert.equal(calls, 1, 'kararsız grup yoksa hakem hiç çalışmaz');
 });
 
 await test('skor: taş + bölge toplamı komiyle kazananı verir', () => {

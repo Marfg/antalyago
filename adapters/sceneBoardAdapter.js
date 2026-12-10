@@ -220,10 +220,10 @@
  * temizlenmişti) → snapshot da null'dır, ZORLA merkez ghost SENTEZLENMEZ.
  */
 
-import { CAM } from '../core/curriculum.js?v=2026-11-05.robot';
-import { BoardState } from '../core/boardState.js?v=2026-11-05.robot';
-import { isValidMove, applyMove, getGroup, getLiberties } from '../core/ruleEngine.js?v=2026-11-05.robot';
-import { createBoardSound } from './boardSound.js?v=2026-11-05.robot';
+import { CAM } from '../core/curriculum.js?v=2026-12-10.sayim';
+import { BoardState } from '../core/boardState.js?v=2026-12-10.sayim';
+import { isValidMove, applyMove, getGroup, getLiberties } from '../core/ruleEngine.js?v=2026-12-10.sayim';
+import { createBoardSound } from './boardSound.js?v=2026-12-10.sayim';
 
 const CAM_PRESETS = { ...CAM };
 

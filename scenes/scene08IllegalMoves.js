@@ -1,5 +1,5 @@
-import { STAGES, createBoard, attempt, liberties, coord, key } from './illegalNativePolicy.js?v=2026-11-05.robot';
-import { mountTopicEndControls } from './topicEndControls.js?v=2026-11-05.robot';
+import { STAGES, createBoard, attempt, liberties, coord, key } from './illegalNativePolicy.js?v=2026-12-10.sayim';
+import { mountTopicEndControls } from './topicEndControls.js?v=2026-12-10.sayim';
 
 let dispose, completed=false;
 export const scene08IllegalMoves={

@@ -1,6 +1,6 @@
-import {CONNECTION_SHAPES,CONNECTION_BOARD_SIZE,CONNECTION_OFFSET,orientedShape,buildConnectionBoard,validShapeCompletion,completedShape,bambooPlacement,connectionStatus} from './connectionShapesPolicy.js?v=2026-11-05.robot';
-import {applyMove,isValidMove} from '../core/ruleEngine.js?v=2026-11-05.robot';
-import {mountTopicEndControls} from './topicEndControls.js?v=2026-11-05.robot';
+import {CONNECTION_SHAPES,CONNECTION_BOARD_SIZE,CONNECTION_OFFSET,orientedShape,buildConnectionBoard,validShapeCompletion,completedShape,bambooPlacement,connectionStatus} from './connectionShapesPolicy.js?v=2026-12-10.sayim';
+import {applyMove,isValidMove} from '../core/ruleEngine.js?v=2026-12-10.sayim';
+import {mountTopicEndControls} from './topicEndControls.js?v=2026-12-10.sayim';
 let active=null;
 export const scene12Connections={
 id:'scene-12-connections',version:2,title:'Kesme ve Bağlama',curriculumRef:{lessonId:'l8',concept:'connection'},

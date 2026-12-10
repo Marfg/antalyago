@@ -5,7 +5,7 @@
  * BoardState alır, yeni state veya hesaplama sonucu döndürür.
  */
 
-import { BoardState } from './boardState.js?v=2026-11-05.robot';
+import { BoardState } from './boardState.js?v=2026-12-10.sayim';
 
 // ── Grup / Liberty hesaplama ───────────────────────────────────────
 

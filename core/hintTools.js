@@ -4,9 +4,9 @@
  * İpucu havuzu: Hamle ve Tahmini Alan.
  * Saf: tahta ve motor çıktısından metin ve işaret üretir, çizimi sayfa yapar.
  */
-import { t } from './i18n.js?v=2026-11-05.robot';
-import { groupAt, playStone } from './goAI.js?v=2026-11-05.robot';
-import { BLACK, xyOf } from './robotGame.js?v=2026-11-05.robot';
+import { t } from './i18n.js?v=2026-12-10.sayim';
+import { groupAt, playStone } from './goAI.js?v=2026-12-10.sayim';
+import { BLACK, xyOf } from './robotGame.js?v=2026-12-10.sayim';
 
 const OWN_MARK = 0.6;          // tahtada pul gösterilecek güven
 const SETTLED_RATIO = 0.25;    // tahtanın bu kadarı belli değilse "henüz erken"

@@ -35,8 +35,8 @@
  * özet + [Bu konuyu tekrar et]/[Sonraki konu] gösterir.
  */
 
-import { pickDeterministicWhiteMove } from './turnPolicy.js?v=2026-11-05.robot';
-import { mountTopicEndControls } from './topicEndControls.js?v=2026-11-05.robot';
+import { pickDeterministicWhiteMove } from './turnPolicy.js?v=2026-12-10.sayim';
+import { mountTopicEndControls } from './topicEndControls.js?v=2026-12-10.sayim';
 
 const SUMMARY_TEXT = "Go'da oyuncular sırayla taş yerleştirir.";
 

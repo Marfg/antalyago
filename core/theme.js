@@ -1,4 +1,4 @@
-﻿import { t } from './i18n.js?v=2026-11-05.robot';
+﻿import { t } from './i18n.js?v=2026-12-10.sayim';
 
 export const THEME_KEY = 'antalyago-theme';
 

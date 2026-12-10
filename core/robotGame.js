@@ -6,16 +6,15 @@
  *
  * Aşamalar: play → (iki pas) counting → over; teslimde doğrudan over.
  * Sayımda ölü taşlar önce robotun önerisiyle işaretlenir, oyuncu grup grup
- * düzeltir. Puan alan sayımıdır: taş + bölge, beyaza komi.
+ * düzeltir. Puan alan sayımıdır: taş + bölge, beyaza komi. Sınırı kapanmamış
+ * bölgeler sahiplik haritasıyla tamamlanır (bkz. core/robotScoring.js).
  */
-import { finalScore, groupAt, playStone } from './goAI.js?v=2026-11-05.robot';
+import { groupAt, playStone } from './goAI.js?v=2026-12-10.sayim';
+import { areaScore, deadGroups } from './robotScoring.js?v=2026-12-10.sayim';
 
 export const BOARD_SIZE = 9;
 export const BLACK = 1;
 export const WHITE = 2;
-
-/** Sahiplik bu eşiği aşacak kadar rakibe aitse grup ölü sayılır. */
-const DEAD_THRESHOLD = 0.5;
 
 export const pointOf = (x, y, size = BOARD_SIZE) => y * size + x;
 export const xyOf = (point, size = BOARD_SIZE) => ({ x: point % size, y: (point / size) | 0 });
@@ -35,6 +34,7 @@ export function createGame({ stones = [], komi = 6.5 } = {}) {
     passes: 0,
     phase: 'play',
     dead: new Set(),
+    ownership: null,          // sayımda kullanılan sahiplik haritası (siyah +)
     result: null,
   };
 }
@@ -84,19 +84,12 @@ export function passTurn(game) {
   return { ok: true, ended: game.phase === 'counting' };
 }
 
-/** Sahiplik haritasından (siyah +) rakip alanında kalmış grupları işaretler. */
-export function suggestDead(game, ownership) {
-  game.dead = new Set();
-  if (!ownership) return game.dead;
-  const seen = new Set();
-  for (let point = 0; point < game.grid.length; point++) {
-    const color = game.grid[point];
-    if (!color || seen.has(point)) continue;
-    const { group } = groupAt(game, point);
-    group.forEach(stone => seen.add(stone));
-    const mean = group.reduce((sum, stone) => sum + ownership[stone], 0) / group.length;
-    if (color === BLACK ? mean < -DEAD_THRESHOLD : mean > DEAD_THRESHOLD) group.forEach(stone => game.dead.add(stone));
-  }
+/** Sahiplik haritasından (siyah +) rakip alanında kalmış grupları işaretler.
+ *  Harita saklanır: sınırı açık bölgeler de onunla sayılır. `arbiter`,
+ *  haritanın kararsız kaldığı gruplar için ikinci görüş verir (bkz. deadGroups). */
+export function suggestDead(game, ownership, arbiter = null) {
+  game.ownership = ownership || null;
+  game.dead = deadGroups(game.grid, game.size, game.ownership, arbiter);
   return game.dead;
 }
 
@@ -111,21 +104,18 @@ export function toggleDead(game, x, y) {
 }
 
 export function scoreGame(game) {
-  const grid = game.grid.slice();
-  for (const point of game.dead) grid[point] = 0;
-  const detail = finalScore({ grid, size: game.size, komi: game.komi });
-  const count = color => grid.reduce((sum, cell) => sum + (cell === color), 0);
-  const black = count(BLACK) + detail.blackTerritory.length;
-  const white = count(WHITE) + detail.whiteTerritory.length;
+  const score = areaScore(game.grid, game.size, game.dead, game.ownership);
+  const xy = point => xyOf(point, game.size);
   return {
-    black,
-    white,
+    black: score.black,
+    white: score.white,
     komi: game.komi,
-    winner: black > white + game.komi ? BLACK : WHITE,
-    margin: Math.abs(black - white - game.komi),
-    blackTerritory: detail.blackTerritory,
-    whiteTerritory: detail.whiteTerritory,
-    dead: [...game.dead].map(point => xyOf(point, game.size)),
+    winner: score.black > score.white + game.komi ? BLACK : WHITE,
+    margin: Math.abs(score.black - score.white - game.komi),
+    blackTerritory: score.blackTerritory.map(xy),
+    whiteTerritory: score.whiteTerritory.map(xy),
+    dame: score.dame.map(xy),
+    dead: [...game.dead].map(xy),
   };
 }
 
