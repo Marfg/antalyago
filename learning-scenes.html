@@ -78,30 +78,30 @@
 <script type="module">
 // Dil katmanı ilk yüklenir: sahneler kurulmadan önce sözlük hazır ve DOM gözlemcisi açık olsun.
 import './core/i18n.js?v=2026-11-05.robot';
-import { createSceneRuntime } from './core/sceneRuntime.js?v=2026-11-05.robot';
-import { createSceneRegistry } from './scenes/sceneRegistry.js?v=2026-11-05.robot';
-import { scene01BoardIntro } from './scenes/scene01BoardIntro.js?v=2026-11-05.robot';
-import { scene02TurnsAndIntersections } from './scenes/scene02TurnsAndIntersections.js?v=2026-11-05.robot';
-import { scene03LibertiesByPosition } from './scenes/scene03LibertiesByPosition.js?v=2026-11-05.robot';
-import { scene04GroupLiberties } from './scenes/scene04GroupLiberties.js?v=2026-11-05.robot';
-import { scene05LibertyAssessment } from './scenes/scene05LibertyAssessment.js?v=2026-11-05.robot';
-import { scene06CaptureBasics, scene06CaptureEdge, scene06CaptureGroup } from './scenes/scene06CaptureBasics.js?v=2026-11-05.robot';
-import { scene07CapturePractice } from './scenes/scene07CapturePractice.js?v=2026-11-05.robot';
-import { scene08IllegalMoves } from './scenes/scene08IllegalMoves.js?v=2026-11-05.robot';
-import { scene09KoRule } from './scenes/scene09KoRule.js?v=2026-11-05.robot';
-import { scene10EndgameCounting } from './scenes/scene10EndgameCounting.js?v=2026-11-05.robot';
-import { scene15Snapback } from './scenes/scene15Snapback.js?v=2026-11-05.robot';
-import { scene14Net } from './scenes/scene14Net.js?v=2026-11-05.robot';
-import { scene13Ladder } from './scenes/scene13Ladder.js?v=2026-11-05.robot';
-import { scene12Connections } from './scenes/scene12Connections.js?v=2026-11-05.robot';
-import { scene11TwoEyes } from './scenes/scene11TwoEyes.js?v=2026-11-05.robot';
-import { createSceneBoardAdapter } from './adapters/sceneBoardAdapter.js?v=2026-11-05.robot';
-import { sceneProgressAdapter } from './adapters/sceneProgressAdapter.js?v=2026-11-05.robot';
-import { EventLog } from './core/eventLog.js?v=2026-11-05.robot';
-import { transitionSceneSwap } from './scenes/sceneTransition.js?v=2026-11-05.robot';
-import { SCENE_RELEASE } from './core/releaseVersion.js?v=2026-11-05.robot';
-import { createWelcomeIntro, shouldShowWelcome, welcomeCopy } from './scenes/welcomeIntro.js?v=2026-11-05.robot';
-import { groupTopics, topicStates } from './scenes/topicsMap.js?v=2026-11-05.robot';
+import { createSceneRuntime } from './core/sceneRuntime.js?v=2026-12-10.sayim';
+import { createSceneRegistry } from './scenes/sceneRegistry.js?v=2026-12-10.sayim';
+import { scene01BoardIntro } from './scenes/scene01BoardIntro.js?v=2026-12-10.sayim';
+import { scene02TurnsAndIntersections } from './scenes/scene02TurnsAndIntersections.js?v=2026-12-10.sayim';
+import { scene03LibertiesByPosition } from './scenes/scene03LibertiesByPosition.js?v=2026-12-10.sayim';
+import { scene04GroupLiberties } from './scenes/scene04GroupLiberties.js?v=2026-12-10.sayim';
+import { scene05LibertyAssessment } from './scenes/scene05LibertyAssessment.js?v=2026-12-10.sayim';
+import { scene06CaptureBasics, scene06CaptureEdge, scene06CaptureGroup } from './scenes/scene06CaptureBasics.js?v=2026-12-10.sayim';
+import { scene07CapturePractice } from './scenes/scene07CapturePractice.js?v=2026-12-10.sayim';
+import { scene08IllegalMoves } from './scenes/scene08IllegalMoves.js?v=2026-12-10.sayim';
+import { scene09KoRule } from './scenes/scene09KoRule.js?v=2026-12-10.sayim';
+import { scene10EndgameCounting } from './scenes/scene10EndgameCounting.js?v=2026-12-10.sayim';
+import { scene15Snapback } from './scenes/scene15Snapback.js?v=2026-12-10.sayim';
+import { scene14Net } from './scenes/scene14Net.js?v=2026-12-10.sayim';
+import { scene13Ladder } from './scenes/scene13Ladder.js?v=2026-12-10.sayim';
+import { scene12Connections } from './scenes/scene12Connections.js?v=2026-12-10.sayim';
+import { scene11TwoEyes } from './scenes/scene11TwoEyes.js?v=2026-12-10.sayim';
+import { createSceneBoardAdapter } from './adapters/sceneBoardAdapter.js?v=2026-12-10.sayim';
+import { sceneProgressAdapter } from './adapters/sceneProgressAdapter.js?v=2026-12-10.sayim';
+import { EventLog } from './core/eventLog.js?v=2026-12-10.sayim';
+import { transitionSceneSwap } from './scenes/sceneTransition.js?v=2026-12-10.sayim';
+import { SCENE_RELEASE } from './core/releaseVersion.js?v=2026-12-10.sayim';
+import { createWelcomeIntro, shouldShowWelcome, welcomeCopy } from './scenes/welcomeIntro.js?v=2026-12-10.sayim';
+import { groupTopics, topicStates } from './scenes/topicsMap.js?v=2026-12-10.sayim';
 
 /* ── Sürüm/cache bekçisi ──────────────────────────────────────────────
    GitHub Pages önündeki CDN, .js dosyalarına saatlerce (bkz. görev

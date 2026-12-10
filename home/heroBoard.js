@@ -19,9 +19,9 @@
  *
  * Birimler metredir (Blender ile aynı); eksenler Three.js düzeninde (y yukarı).
  */
-import { t as tx } from '../core/i18n.js?v=2026-11-05.robot';
-import { BoardState } from '../core/boardState.js?v=2026-11-05.robot';
-import { isValidMove, applyMove, getGroup, getLiberties } from '../core/ruleEngine.js?v=2026-11-05.robot';
+import { t as tx } from '../core/i18n.js?v=2026-12-10.sayim';
+import { BoardState } from '../core/boardState.js?v=2026-12-10.sayim';
+import { isValidMove, applyMove, getGroup, getLiberties } from '../core/ruleEngine.js?v=2026-12-10.sayim';
 
 const RELEASE = new URL(import.meta.url).searchParams.get('v');
 const asset = name => new URL('../assets/hero/' + name, import.meta.url).href + (RELEASE ? '?v=' + RELEASE : '');

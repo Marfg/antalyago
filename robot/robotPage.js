@@ -5,14 +5,19 @@
  * köprü kurar. Kural, handikap, arama ve ipucu kararları core/ içindedir;
  * bu dosya yalnız olayları bağlar ve durumu ekrana yazar.
  */
-import { t, lang, formatNumber } from '../core/i18n.js?v=2026-11-05.robot';
-import { createSceneBoardAdapter } from '../adapters/sceneBoardAdapter.js?v=2026-11-05.robot';
-import { BLACK, WHITE, createGame, finishCounting, illegalReason, passTurn, playMove, pointOf, positionOf, resign, scoreGame, suggestDead, toggleDead, xyOf } from '../core/robotGame.js?v=2026-11-05.robot';
-import { LADDER_STORAGE_KEY, createLadder, gameSettings, loadLadder, recordResult } from '../core/handicapLadder.js?v=2026-11-05.robot';
-import { moveHint, selfAtariWarning, territoryEstimate } from '../core/hintTools.js?v=2026-11-05.robot';
+import { t, lang, formatNumber } from '../core/i18n.js?v=2026-12-10.sayim';
+import { createSceneBoardAdapter } from '../adapters/sceneBoardAdapter.js?v=2026-12-10.sayim';
+import { BLACK, WHITE, createGame, finishCounting, illegalReason, passTurn, playMove, pointOf, positionOf, resign, scoreGame, suggestDead, toggleDead, xyOf } from '../core/robotGame.js?v=2026-12-10.sayim';
+import { LADDER_STORAGE_KEY, createLadder, gameSettings, loadLadder, recordResult } from '../core/handicapLadder.js?v=2026-12-10.sayim';
+import { moveHint, selfAtariWarning, territoryEstimate } from '../core/hintTools.js?v=2026-12-10.sayim';
+import { playoutOwnership } from '../core/robotScoring.js?v=2026-12-10.sayim';
 
 const ROBOT_MIN_MS = 900;        // taş bir anda belirmesin, oyuncu kendi hamlesini görsün
 const ENGINE_TIMEOUT_MS = 20000;
+/* Sayım hiçbir zaman sonsuz beklemez: ağ bu sürede yanıt vermezse (model hâlâ
+   iniyor, ekran kartı takıldı…) tarayıcıdaki Monte Carlo tahmini kullanılır. */
+const COUNT_READY_MS = 1500;
+const COUNT_TIMEOUT_MS = 3000;
 const CONFIRM_MS = 4000;
 const CAMERA = { yaw: 0, pitch: 1.22 };
 
@@ -53,13 +58,15 @@ let game = createGame(settings);
 let gameId = 0;
 let thinking = false;
 let cached = null;             // {ply, analysis}: aynı konumda yeniden hesaplanmaz
+const ownershipSeen = new Map(); // tahta → son sahiplik haritası: pastan sonra sayım anında hazır
 let armed = null;              // telefonda onay bekleyen nokta
 let warned = null;             // kendini atari uyarısı verilen nokta
 let estimateOn = false;
 let unfinished = false;        // hamle yapıldı mı (yeniden başla onayı için)
+let countingSource = null;     // sayım haritası nereden geldi: cache | net | playout (test ve tanı için)
 
 /* ── Motor ─────────────────────────────────────────────────────────────── */
-const engine = new Worker('./workers/robotEngine.worker.js?v=2026-11-05.robot');
+const engine = new Worker('./workers/robotEngine.worker.js?v=2026-12-10.sayim');
 let engineState = 'loading';   // loading | ready | fallback
 let nextId = 0;
 const pending = new Map();
@@ -91,19 +98,27 @@ engine.addEventListener('message', ({ data }) => {
   if (data.ok) entry.resolve(data); else entry.reject(new Error(data.error));
 });
 
-function ask(type) {
+const boardKey = grid => grid.join('');
+function rememberOwnership(grid, analysis) {
+  if (!analysis?.ownership) return;
+  ownershipSeen.set(boardKey(grid), analysis.ownership);
+  if (ownershipSeen.size > 8) ownershipSeen.delete(ownershipSeen.keys().next().value);
+}
+
+function ask(type, timeoutMs = ENGINE_TIMEOUT_MS) {
+  const position = positionOf(game);
   return new Promise((resolve, reject) => {
     const id = ++nextId;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('zaman aşımı')); }, ENGINE_TIMEOUT_MS);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('zaman aşımı')); }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
-    engine.postMessage({ type, id, position: positionOf(game) });
-  });
+    engine.postMessage({ type, id, position });
+  }).then(reply => { rememberOwnership(position.grid, reply.analysis); return reply; });
 }
 
 /* Model yüklenmezse oyun durmasın: tarayıcıdaki MCTS yedeği oynar, daha zayıftır. */
 let fallbackWorker = null;
 function fallbackMove() {
-  fallbackWorker ||= new Worker('./workers/goAI.worker.js?v=2026-11-05.robot', { type: 'module' });
+  fallbackWorker ||= new Worker('./workers/goAI.worker.js?v=2026-12-10.sayim', { type: 'module' });
   const position = positionOf(game);
   const last = position.history[position.history.length - 1];
   return new Promise((resolve, reject) => {
@@ -144,12 +159,30 @@ async function analysis() {
   }
 }
 
+/**
+ * Sayım için sahiplik haritası, en hızlıdan yavaşa:
+ *  1. Bu tahta için robotun son hamle aramasında zaten hesaplanmış harita (anında).
+ *  2. Ağdan tek değerlendirme, aramasız (~30 ms; en fazla COUNT_TIMEOUT_MS).
+ *  3. Monte Carlo tahmini (~100–250 ms, ağ gerektirmez).
+ */
+async function countingOwnership() {
+  const known = ownershipSeen.get(boardKey(game.grid));
+  if (known) return { ownership: known, source: 'cache' };
+  const ready = await Promise.race([engineReady.then(() => true), delay(COUNT_READY_MS).then(() => false)]);
+  if (ready && engineState === 'ready') {
+    try { return { ownership: (await ask('OWNERSHIP', COUNT_TIMEOUT_MS)).analysis.ownership, source: 'net' }; }
+    catch (error) { console.warn('Sayım ağı yanıt vermedi, yedek tahmine geçiliyor:', error); }
+  }
+  await delay(0);   // "Sayım hazırlanıyor…" ekrana çıksın
+  return { ownership: playoutOwnership(positionOf(game)), source: 'playout' };
+}
+
 /* ── Oyun akışı ────────────────────────────────────────────────────────── */
 function newGame() {
   gameId += 1;
   settings = gameSettings(ladder);
   game = createGame(settings);
-  cached = null; armed = null; warned = null; thinking = false; unfinished = false;
+  cached = null; ownershipSeen.clear(); countingSource = null; armed = null; warned = null; thinking = false; unfinished = false;
   board.reset();
   board.setInputEnabled(true);
   for (const stone of settings.stones) board.playMove({ ...toRowCol(stone), color: 'black' });
@@ -171,9 +204,10 @@ async function robotTurn() {
   board.setInputEnabled(false);
   render();
   const [point] = await Promise.all([robotPoint().catch(() => -1), delay(ROBOT_MIN_MS)]);
-  if (id !== gameId || game.phase !== 'play') return;
+  if (id !== gameId) return;
   thinking = false;
   board.setInputEnabled(true);
+  if (game.phase !== 'play') { render(); return; }
   if (point < 0) {
     passTurn(game);
     board.notePass();
@@ -239,6 +273,8 @@ function playerPass() {
   clearMarks();
   passTurn(game);
   board.notePass();
+  // Robot az önce pas geçtiyse bu ikinci pastır: oyun biter, robota sıra gelmez.
+  if (game.phase === 'counting') { startCounting(); return; }
   setStatus('Pas geçtin. Robot da geçerse sayıma geçilir.');
   robotTurn();
 }
@@ -252,9 +288,11 @@ async function startCounting() {
   board.clearMovePreview();
   setStatus('Sayım hazırlanıyor…');
   render();
-  const result = await analysis();
-  if (id !== gameId) return;
-  suggestDead(game, result?.ownership ?? null);
+  const { ownership, source } = await countingOwnership();
+  if (id !== gameId || game.phase !== 'counting') return;
+  countingSource = source;
+  // Ağın kararsız kaldığı gruplarda Monte Carlo hakemlik eder (yalnız gerekirse çalışır).
+  suggestDead(game, ownership, source === 'playout' ? null : () => playoutOwnership(positionOf(game), { budgetMs: 200 }));
   setStatus('Ölü sayılan taşlar soluk görünür. Yanlışsa gruba dokun, sonra onayla.');
   renderCounting();
 }
@@ -452,11 +490,12 @@ if (search.has('e2e')) {
     state: () => ({
       phase: game.phase, toPlay: game.toPlay, komi: game.komi, thinking, engineState, estimateOn,
       stones: [...game.grid].reduce((n, cell) => n + (cell !== 0), 0),
-      history: game.history.length, dead: game.dead.size, level: ladder.level, result: game.result,
+      history: game.history.length, dead: game.dead.size, level: ladder.level, result: game.result, countingSource,
     }),
     board: () => ({ stones: [...game.grid], marks: board.getRegionMarks(), liberties: board.getLibertyPoints(), preview: board.getMovePreviewState(), three: board.getBoard3dState() }),
     screenOf: (x, y) => board.getPointScreen(toRowCol({ x, y })),
     play: (x, y) => commitMove(x, y),
+    count: () => { game.phase = 'counting'; return startCounting(); },
     forceResult: won => { game.phase = 'over'; finishGame({ winner: won ? BLACK : WHITE, margin: 3.5, komi: game.komi, resigned: false }); },
     setPosition: rows => {
       rows.forEach((row, y) => [...row.replace(/ /g, '')].forEach((cell, x) => {

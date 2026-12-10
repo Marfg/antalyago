@@ -77,8 +77,8 @@
  *      zaman gerçek hamle üretmez — ayrı bir koruma GEREKMEZ.
  */
 
-import { classifyBoardZone, EXPECTED_LIBERTY_COUNT_BY_ZONE } from './boardZones.js?v=2026-11-05.robot';
-import { mountTopicEndControls } from './topicEndControls.js?v=2026-11-05.robot';
+import { classifyBoardZone, EXPECTED_LIBERTY_COUNT_BY_ZONE } from './boardZones.js?v=2026-12-10.sayim';
+import { mountTopicEndControls } from './topicEndControls.js?v=2026-12-10.sayim';
 
 const STATE = {
   INTRO: 'intro',

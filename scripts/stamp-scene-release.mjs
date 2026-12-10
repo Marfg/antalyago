@@ -85,7 +85,7 @@ const GRAPH_BASENAMES = [
   'lessonHelpDrawer.js',
   'scene11TwoEyes.js', 'twoEyesPolicy.js', 'eyeAnalysis.js', 'scene12Connections.js', 'connectionShapesPolicy.js',
   // Robot sayfası: eski goAI.js önbellekten gelirse tüm sayfa başlamadan durur.
-  'goAI.js', 'robotGame.js', 'handicapLadder.js', 'hintTools.js', 'robotSearch.js',
+  'goAI.js', 'robotGame.js', 'robotScoring.js', 'handicapLadder.js', 'hintTools.js', 'robotSearch.js',
   // Dil katmanı (TR/EN/RU): ana sayfa, robot ve tema betiği aynı örneği paylaşmalı.
   'i18n.js',
 ];

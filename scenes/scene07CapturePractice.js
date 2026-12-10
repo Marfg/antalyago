@@ -1,3 +1,3 @@
-import { createCaptureScene } from './captureScene.js?v=2026-11-05.robot';
+import { createCaptureScene } from './captureScene.js?v=2026-12-10.sayim';
 
 export const scene07CapturePractice = createCaptureScene({ id: 'scene-07-capture-practice', game: true });

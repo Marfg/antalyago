@@ -212,7 +212,7 @@
 </div>
 
 <script type="module">
-import { CURRICULUM } from './core/curriculum.js?v=2026-11-05.robot';
+import { CURRICULUM } from './core/curriculum.js?v=2026-12-10.sayim';
 import { classifyCurriculumStep, responseTypeOf, stripMarkup, isAssessmentLesson } from './core/learningContext.js';
 import { KNOWN_CONCEPTS } from './core/conceptMap.js';
 import { createStudentModel, hydrateStudentModel, getConceptState } from './core/studentModel.js';
@@ -221,32 +221,32 @@ import { CONTENT_PURPOSES, CONTENT_STUDENT_STATUSES, CONTENT_STAGES, validateCon
 import { mergeContentOverrides, applyOverride, OVERRIDABLE_FIELDS } from './core/contentOverrides.js';
 import { teacherContentOverrides } from './adapters/teacherContentOverrides.js';
 import { buildRetrievalQuery, retrieveContent } from './core/contentRetriever.js';
-import { EventLog } from './core/eventLog.js?v=2026-11-05.robot';
+import { EventLog } from './core/eventLog.js?v=2026-12-10.sayim';
 import { buildAiReviewEvent } from './core/teacherAssistant.js';
-import { createSceneRegistry } from './scenes/sceneRegistry.js?v=2026-11-05.robot';
-import { scene01BoardIntro } from './scenes/scene01BoardIntro.js?v=2026-11-05.robot';
-import { scene02TurnsAndIntersections } from './scenes/scene02TurnsAndIntersections.js?v=2026-11-05.robot';
-import { scene03LibertiesByPosition } from './scenes/scene03LibertiesByPosition.js?v=2026-11-05.robot';
-import { scene04GroupLiberties } from './scenes/scene04GroupLiberties.js?v=2026-11-05.robot';
-import { scene05LibertyAssessment } from './scenes/scene05LibertyAssessment.js?v=2026-11-05.robot';
-import { scene06CaptureBasics, scene06CaptureEdge, scene06CaptureGroup } from './scenes/scene06CaptureBasics.js?v=2026-11-05.robot';
-import { CAPTURE_SCENARIOS, createCaptureBoard, targetLiberties, evaluateCaptureMove } from './scenes/captureNativePolicy.js?v=2026-11-05.robot';
-import { scene07CapturePractice } from './scenes/scene07CapturePractice.js?v=2026-11-05.robot';
-import { scene08IllegalMoves } from './scenes/scene08IllegalMoves.js?v=2026-11-05.robot';
-import { scene09KoRule } from './scenes/scene09KoRule.js?v=2026-11-05.robot';
-import { scene10EndgameCounting } from './scenes/scene10EndgameCounting.js?v=2026-11-05.robot';
-import { scene15Snapback } from './scenes/scene15Snapback.js?v=2026-11-05.robot';
-import { scene14Net } from './scenes/scene14Net.js?v=2026-11-05.robot';
-import { scene13Ladder } from './scenes/scene13Ladder.js?v=2026-11-05.robot';
-import { scene12Connections } from './scenes/scene12Connections.js?v=2026-11-05.robot';
-import { scene11TwoEyes } from './scenes/scene11TwoEyes.js?v=2026-11-05.robot';
+import { createSceneRegistry } from './scenes/sceneRegistry.js?v=2026-12-10.sayim';
+import { scene01BoardIntro } from './scenes/scene01BoardIntro.js?v=2026-12-10.sayim';
+import { scene02TurnsAndIntersections } from './scenes/scene02TurnsAndIntersections.js?v=2026-12-10.sayim';
+import { scene03LibertiesByPosition } from './scenes/scene03LibertiesByPosition.js?v=2026-12-10.sayim';
+import { scene04GroupLiberties } from './scenes/scene04GroupLiberties.js?v=2026-12-10.sayim';
+import { scene05LibertyAssessment } from './scenes/scene05LibertyAssessment.js?v=2026-12-10.sayim';
+import { scene06CaptureBasics, scene06CaptureEdge, scene06CaptureGroup } from './scenes/scene06CaptureBasics.js?v=2026-12-10.sayim';
+import { CAPTURE_SCENARIOS, createCaptureBoard, targetLiberties, evaluateCaptureMove } from './scenes/captureNativePolicy.js?v=2026-12-10.sayim';
+import { scene07CapturePractice } from './scenes/scene07CapturePractice.js?v=2026-12-10.sayim';
+import { scene08IllegalMoves } from './scenes/scene08IllegalMoves.js?v=2026-12-10.sayim';
+import { scene09KoRule } from './scenes/scene09KoRule.js?v=2026-12-10.sayim';
+import { scene10EndgameCounting } from './scenes/scene10EndgameCounting.js?v=2026-12-10.sayim';
+import { scene15Snapback } from './scenes/scene15Snapback.js?v=2026-12-10.sayim';
+import { scene14Net } from './scenes/scene14Net.js?v=2026-12-10.sayim';
+import { scene13Ladder } from './scenes/scene13Ladder.js?v=2026-12-10.sayim';
+import { scene12Connections } from './scenes/scene12Connections.js?v=2026-12-10.sayim';
+import { scene11TwoEyes } from './scenes/scene11TwoEyes.js?v=2026-12-10.sayim';
 import {
   getAssessmentSteps as getLibertyAssessmentSteps,
   computeChoiceCorrectIndex as computeLibertyChoiceCorrectIndex,
   computeTapTargets as computeLibertyTapTargets,
   computeResultAfterMove as computeLibertyResultAfterMove,
   ASSESSMENT_STEP_INDICES as LIBERTY_ASSESSMENT_STEP_INDICES,
-} from './scenes/libertyAssessmentPolicy.js?v=2026-11-05.robot';
+} from './scenes/libertyAssessmentPolicy.js?v=2026-12-10.sayim';
 import {
   getIllegalMoveMoments,
   evaluateAttempt as evaluateIllegalMoveAttempt,
@@ -256,7 +256,7 @@ import {
   MOMENT_KINDS as ILLEGAL_MOVE_KINDS,
   MOMENT_STEP_INDICES as ILLEGAL_MOVE_STEP_INDICES,
   CONCEPT as ILLEGAL_MOVE_CONCEPT,
-} from './scenes/illegalMovePolicy.js?v=2026-11-05.robot';
+} from './scenes/illegalMovePolicy.js?v=2026-12-10.sayim';
 import {
   getKoRuleMoments,
   evaluateKoAttempt,
@@ -266,7 +266,7 @@ import {
   MOMENT_KINDS as KO_MOMENT_KINDS,
   MOMENT_STEP_INDICES as KO_STEP_INDICES,
   CONCEPT as KO_CONCEPT,
-} from './scenes/koRulePolicy.js?v=2026-11-05.robot';
+} from './scenes/koRulePolicy.js?v=2026-12-10.sayim';
 import {
   getEndgameCountingMoment,
   evaluateRegionTap,
@@ -274,15 +274,15 @@ import {
   isKnownMomentKind as isKnownEndgameMomentKind,
   STEP_INDEX as ENDGAME_STEP_INDEX,
   CONCEPT as ENDGAME_CONCEPT,
-} from './scenes/endgameCountingPolicy.js?v=2026-11-05.robot';
-import { getAnchor, getCurriculumGroupSeed, computeGroupLiberties, isConnectedSingleGroup, isCompletable, isAtMax, canAddStone, MIN_GROUP_SIZE, MAX_GROUP_SIZE } from './scenes/groupLibertyPolicy.js?v=2026-11-05.robot';
-import { validateCandidateOrder } from './scenes/turnPolicy.js?v=2026-11-05.robot';
-import { classifyBoardZone, EXPECTED_LIBERTY_COUNT_BY_ZONE } from './scenes/boardZones.js?v=2026-11-05.robot';
-import { BoardState } from './core/boardState.js?v=2026-11-05.robot';
-import { getGroup, getLiberties, isValidMove } from './core/ruleEngine.js?v=2026-11-05.robot';
-import { sceneProgressAdapter } from './adapters/sceneProgressAdapter.js?v=2026-11-05.robot';
-import { createSceneBoardAdapter } from './adapters/sceneBoardAdapter.js?v=2026-11-05.robot';
-import { SCENE_RELEASE } from './core/releaseVersion.js?v=2026-11-05.robot';
+} from './scenes/endgameCountingPolicy.js?v=2026-12-10.sayim';
+import { getAnchor, getCurriculumGroupSeed, computeGroupLiberties, isConnectedSingleGroup, isCompletable, isAtMax, canAddStone, MIN_GROUP_SIZE, MAX_GROUP_SIZE } from './scenes/groupLibertyPolicy.js?v=2026-12-10.sayim';
+import { validateCandidateOrder } from './scenes/turnPolicy.js?v=2026-12-10.sayim';
+import { classifyBoardZone, EXPECTED_LIBERTY_COUNT_BY_ZONE } from './scenes/boardZones.js?v=2026-12-10.sayim';
+import { BoardState } from './core/boardState.js?v=2026-12-10.sayim';
+import { getGroup, getLiberties, isValidMove } from './core/ruleEngine.js?v=2026-12-10.sayim';
+import { sceneProgressAdapter } from './adapters/sceneProgressAdapter.js?v=2026-12-10.sayim';
+import { createSceneBoardAdapter } from './adapters/sceneBoardAdapter.js?v=2026-12-10.sayim';
+import { SCENE_RELEASE } from './core/releaseVersion.js?v=2026-12-10.sayim';
 
 /* ── Sürüm/cache bekçisi — learning-scenes.html İLE AYNI mekanizma ────
    (bkz. o dosyadaki dosya başı notu, KRİTİK DÜZELTME: SCENE_RELEASE artık

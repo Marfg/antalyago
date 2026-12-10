@@ -4,7 +4,8 @@
  * KataGo ağı + küçük arama. Klasik worker: TensorFlow.js importScripts ister,
  * saf çekirdek dinamik import ile gelir. Model repodan yüklenir.
  *
- * Gelen: { type:'MOVE'|'ANALYZE', id, position }
+ * Gelen: { type:'MOVE'|'ANALYZE'|'OWNERSHIP', id, position }
+ *        OWNERSHIP aramasızdır: sayım için tek ağ değerlendirmesi (~30 ms).
  * Giden: { type:'PROGRESS', fraction } model inerken
  *        { type:'READY', ok, backend?, error? }
  *        { type:'RESULT', id, ok, kind, point?, analysis?, error? }
@@ -15,7 +16,7 @@ const MODEL_URL = new URL('../model/b10c128-s1141046784-d204142634/model.json', 
 const OUTPUTS = ['swa_model/policy_output', 'swa_model/value_output', 'swa_model/ownership_output'];
 const SLOW_DEVICE_MS = 3500;   // bu süreyi aşan aramayı erken bitirir
 
-const tools = Promise.all([import('../core/kataFeatures.js?v=2026-11-05.robot'), import('../core/robotSearch.js?v=2026-11-05.robot')]);
+const tools = Promise.all([import('../core/kataFeatures.js?v=2026-12-10.sayim'), import('../core/robotSearch.js?v=2026-12-10.sayim')]);
 let model = null;
 let queue = Promise.resolve();
 
@@ -39,6 +40,11 @@ async function evaluate(position) {
 }
 
 async function run({ type, id, position }) {
+  if (type === 'OWNERSHIP') {
+    const { ownership } = await evaluate(position);
+    self.postMessage({ type: 'RESULT', id, ok: true, kind: type, analysis: { ownership } }, [ownership.buffer]);
+    return;
+  }
   const [, search] = await tools;
   const { ROBOT_STRENGTH, chooseRobotMove, searchPosition } = search;
   const visits = type === 'MOVE' ? ROBOT_STRENGTH.visits : ROBOT_STRENGTH.hintVisits;

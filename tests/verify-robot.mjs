@@ -30,7 +30,7 @@ async function open(options = {}) {
     const file = path.join(ROOT, new URL(route.request().url()).pathname);
     try { await route.fulfill({ status: 200, contentType: mime(file), body: fs.readFileSync(file) }); } catch { await route.abort(); }
   });
-  await ctx.addInitScript(({ engineOk, robot, ownership, key, ladder }) => {
+  await ctx.addInitScript(({ engineOk, robot, ownership, key, ladder, stall }) => {
     if (ladder !== null) try { localStorage.setItem(key, JSON.stringify(ladder)); } catch {}
     window.__engineCalls = [];
     class FakeWorker extends EventTarget {
@@ -43,9 +43,10 @@ async function open(options = {}) {
       postMessage(data) {
         window.__engineCalls.push({ type: data.type, worker: this.url });
         if (data.type === 'MOVE_PROFILE') {
-          setTimeout(() => this.emit({ ok: true, type: data.type, move: { x: 0, y: 0 } }), 0);
+          setTimeout(() => this.emit({ ok: true, type: data.type, move: robot === 'pass' ? 'pass' : { x: 0, y: 0 } }), 0);
           return;
         }
+        if (stall && data.type === stall) return;   // takılan ekran kartı: hiç yanıt yok
         const { grid, toPlay } = data.position;
         const free = [];
         grid.forEach((cell, point) => { if (!cell) free.push(point); });
@@ -61,7 +62,7 @@ async function open(options = {}) {
       terminate() {}
     }
     window.Worker = FakeWorker;
-  }, { engineOk: options.engineOk ?? true, robot: options.robot || 'move', ownership: options.ownership ?? 0, key: LADDER_KEY, ladder: options.ladder ?? null });
+  }, { engineOk: options.engineOk ?? true, robot: options.robot || 'move', ownership: options.ownership ?? 0, key: LADDER_KEY, ladder: options.ladder ?? null, stall: options.stall ?? null });
   if (options.block) await ctx.route(options.block, route => route.abort());
   const page = await ctx.newPage();
   await page.goto(`${BASE}/${options.path || 'robot.html?e2e=1'}`, { waitUntil: 'domcontentloaded' });
@@ -274,6 +275,58 @@ await test('iki pas sayıma götürür, ölü taş önerilir, onayla oyun biter'
   await page.click('#rb-confirm');
   await page.getByRole('heading', { name: 'Kazandın.' }).waitFor();
   assert((await state(page)).level === 4, 'galibiyet merdiveni işlemeli');
+  await ctx.close();
+});
+
+await test('robot önce, oyuncu sonra pas geçerse sayım takılmadan ve anında başlar', async () => {
+  const { ctx, page } = await open({ robot: 'pass', ladder: { version: 1, level: 3, wins: 3, games: 3 } });
+  await myTurn(page);
+  await page.waitForTimeout(400);
+  await clickPoint(page, 4, 4);
+  await page.getByText('Robot pas geçti').waitFor();
+  await myTurn(page);
+  const before = await page.evaluate(() => window.__engineCalls.length);
+  const started = Date.now();
+  await page.click('#rb-pass');
+  await page.getByText(/Siyah \d+ · Beyaz \d+/).waitFor({ timeout: 3000 });
+  const s = await state(page);
+  assert(s.phase === 'counting' && !s.thinking, 'sayımda robot düşünmemeli: ' + JSON.stringify(s));
+  assert(s.countingSource === 'cache', 'robotun son aramasındaki harita kullanılmalı: ' + s.countingSource);
+  const extra = await page.evaluate(n => window.__engineCalls.slice(n).map(c => c.type), before);
+  assert(extra.length === 0, 'ikinci pastan sonra motora istek gitmemeli: ' + extra);
+  assert(!(await page.textContent('#rb-status')).includes('düşünüyor'), 'durum "düşünüyor"da kalmamalı');
+  assert(Date.now() - started < 1500, 'sayım gecikti');
+  await page.click('#rb-confirm');
+  await page.getByRole('heading', { name: /Kazandın|Robot kazandı/ }).waitFor();
+  await ctx.close();
+});
+
+await test('motor yanıt vermezse sayım yedek tahminle birkaç saniyede biter', async () => {
+  const { ctx, page } = await open({ robot: 'pass', stall: 'OWNERSHIP', ladder: { version: 1, level: 3, wins: 3, games: 3 } });
+  await myTurn(page);
+  await page.waitForTimeout(400);
+  await clickPoint(page, 8, 8);
+  await page.getByText('Robot pas geçti').waitFor();
+  await myTurn(page);
+  // Konum robotun son aramasından farklı: önbellek yok, motor sorulur ve yanıt vermez.
+  await page.evaluate(() => window.__robotTest.setPosition(['X X X X X . . . .', 'X . . . X . . . .', 'X . O . X . . . .', 'X . . . X . . . .', 'X X X X X . . . .', '. . . . . . . . .', '. . . . . . . . .', '. . . . . . . . .', '. . . . . . . . .']));
+  await page.click('#rb-pass');
+  const started = Date.now();
+  await page.waitForFunction(() => window.__robotTest.state().countingSource === 'playout', null, { timeout: 8000 });
+  assert(Date.now() - started < 5000, 'yedeğe geçiş gecikti: ' + (Date.now() - started) + ' ms');
+  assert(await page.evaluate(() => window.__engineCalls.some(c => c.type === 'OWNERSHIP')), 'önce motor denenmeli');
+  await page.waitForFunction(() => window.__robotTest.state().dead === 1);
+  await page.getByText(/Siyah \d+ · Beyaz \d+/).waitFor();
+  await ctx.close();
+});
+
+await test('model hiç yüklenmezse sayım Monte Carlo ile ölü taşı yine önerir', async () => {
+  const { ctx, page } = await open({ engineOk: false, robot: 'pass', ladder: { version: 1, level: 3, wins: 3, games: 3 } });
+  await myTurn(page);
+  await page.evaluate(() => window.__robotTest.setPosition(['X X X X X . . . .', 'X . . . X . . . .', 'X . O . X . . . .', 'X . . . X . . . .', 'X X X X X . . . .', '. . . . . . . . .', '. . . . . . . . .', '. . . . . . . . .', '. . . . . . . . .']));
+  await page.click('#rb-pass');
+  await page.waitForFunction(() => window.__robotTest.state().countingSource === 'playout', null, { timeout: 5000 });
+  await page.waitForFunction(() => window.__robotTest.state().dead === 1);
   await ctx.close();
 });
 

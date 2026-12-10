@@ -85,6 +85,29 @@ await test('hamle ipucu boş bir nokta önerir', async () => {
   assert(board.stones[y * 9 + x] === 0, 'önerilen nokta boş olmalı: ' + text);
 });
 
+await test('gerçek ağla sayım hızlı ve isabetli: iki ölü taş, canlı duvarlar', async () => {
+  await myTurn();
+  await page.evaluate(() => window.__robotTest.setPosition([
+    '. . . X O . . . .',
+    '. O . X O . . . .',
+    '. . . X O . . X .',
+    '. . . X O . . . .',
+    '. . X X O O . . .',
+    'X X X O . O O O O',
+    '. . X O . . . . .',
+    '. . X O . . . . .',
+    '. . X O . . . . .']));
+  const ms = await page.evaluate(async () => { const t = performance.now(); await window.__robotTest.count(); return performance.now() - t; });
+  const s = await state();
+  console.log(`    (sayım: ${Math.round(ms)} ms, kaynak: ${s.countingSource})`);
+  assert(s.countingSource === 'net', 'ağ kullanılmalı: ' + s.countingSource);
+  assert(s.dead === 2, 'iki ölü taş bekleniyordu: ' + s.dead);
+  assert(ms < 3000, 'sayım yavaş: ' + Math.round(ms) + ' ms');
+  const text = await page.textContent('#rb-estimate-text');
+  const [, black, white] = text.match(/Siyah (\d+) · Beyaz (\d+)/).map(Number);
+  assert(black + white <= 81 && black + white >= 79, 'neredeyse her nokta sayılmalı: ' + text);
+});
+
 await test('sayfa hatasız çalıştı', async () => { assert(errors.length === 0, errors.join(' | ')); });
 
 await browser.close();

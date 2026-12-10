@@ -39,7 +39,7 @@
  * ORTAK katmanda, `context.container`'ı sarmalayarak uygulanır.
  */
 
-import { transitionSceneSwap } from './sceneTransition.js?v=2026-11-05.robot';
+import { transitionSceneSwap } from './sceneTransition.js?v=2026-12-10.sayim';
 
 /**
  * @param {object} context — sahnenin mount context'i (markComplete/
