@@ -269,3 +269,6 @@ SGF işaretler: `TR[...]` = üçgen, `SQ[...]` = kare, `CR[...]` = daire
      çıkmaza sokar. Ortak saati olmayan bay almaz, `unpaired` döner.
    - **Sohbet:** `chat.js` yalnız hazır ifade kimliği kabul eder; maç bitince silinir.
    - **Test:** `npm run test-tournament` (brief v4 kabul denemeleri, kurgusal veri).
+     Tarayıcı: `npm run test-tournament-browser` kendi Wrangler'ını geçici durumla
+     açar (önce bir kez `cd server && npm install && npm run secrets`); `test-all`
+     içinde değildir. Sunucu: `cd server && npm run dev` + `npm run e2e`.
