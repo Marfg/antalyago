@@ -1,0 +1,563 @@
+/**
+ * tests/tournament.test.js
+ * Okul turnuvasının saf çekirdeği (core/tournament/). Brief v4'ün kabul
+ * denemelerinden sunucusuz sınanabilenler. Tüm öğrenciler kurgusaldır.
+ *   node tests/tournament.test.js
+ */
+import assert from 'node:assert/strict';
+import { SECTIONS, createTournamentConfig } from '../core/tournament/config.js';
+import { BLACK, WHITE, createBoard, tryMove, commitMove, areaScore, decideByScore, positionKey, pointOf } from '../core/tournament/rules.js';
+import { createClock, startClock, chargeTurn } from '../core/tournament/clock.js';
+import { createMatch, applyCommand, tick, publicView, rebuildBoard, resultRecord, nextAlarm } from '../core/tournament/match.js';
+import { maxWeightMatching } from '../core/tournament/matching.js';
+import { pairRound, buildHistory, checkFeasibility, seededRandom } from '../core/tournament/pairing.js';
+import { computeStandings, standingsCsv } from '../core/tournament/standings.js';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, previewCorrection, applyCorrection } from '../core/tournament/rounds.js';
+import { validateRegistration, createRegistry, registerEntry, assignNickname, rulesSummary } from '../core/tournament/registration.js';
+import { createChat, sendChat, chatHistory, muteChat, reportChat, systemMessage, clearChatOnFinish, disableChat } from '../core/tournament/chat.js';
+
+let passed = 0, failed = 0;
+function test(name, fn) {
+  try { fn(); console.log('  ✓', name); passed++; } catch (e) { console.error('  ✗', name, '-', e.message); failed++; }
+}
+
+const config = createTournamentConfig({ id: 'pilot' });
+const MIN = 60 * 1000;
+const T0 = Date.UTC(2027, 0, 12, 14, 0);   // 17.00 Türkiye
+
+/** Kurgusal öğrenciler: her şubeden `per` kişi. */
+function students(count, slots = ['s1']) {
+  return Array.from({ length: count }, (_, i) => ({ id: `p${String(i + 1).padStart(2, '0')}`, section: SECTIONS[i % SECTIONS.length], slots }));
+}
+
+function newMatch(extra = {}) {
+  return createMatch({ id: 'm1', round: 1, table: 12, blackId: 'pB', whiteId: 'pW', scheduledAt: T0, rules: config.rules, ...extra });
+}
+const B = { role: 'player', playerId: 'pB' };
+const W = { role: 'player', playerId: 'pW' };
+const TEACHER = { role: 'teacher' };
+const SYSTEM = { role: 'system' };
+function started() {
+  const m = newMatch();
+  applyCommand(m, { type: 'ready', actor: B }, T0);
+  applyCommand(m, { type: 'ready', actor: W }, T0);
+  return m;
+}
+const play = (m, actor, x, y, now, requestId) => applyCommand(m, { type: 'play', actor, x, y, expectedVersion: m.version, requestId }, now);
+const pass = (m, actor, now) => applyCommand(m, { type: 'pass', actor, expectedVersion: m.version }, now);
+
+/** Tam turnuva simülasyonu: tüm turlar ortak saatte, sonuçlar tohumlu. */
+function simulate(players, seed = 'kura') {
+  const t = createTournament(config);
+  const rnd = seededRandom(seed);
+  const ids = players.map(p => p.id);
+  for (let r = 1; r <= config.rules.rounds; r++) {
+    const d = draftRound(t, { participants: players, seed, now: r });
+    assert.ok(d.ok, `taslak ${r}: ${d.reason}`);
+    const pub = publishRound(t, r, d.round.draftVersion, { now: r });
+    assert.ok(pub.ok);
+    for (const m of pub.matches) {
+      const winnerId = rnd() < 0.5 ? m.blackId : m.whiteId;
+      assert.ok(recordResult(t, { matchId: m.id, round: r, version: 1, blackId: m.blackId, whiteId: m.whiteId, winnerId, reason: 'score', played: true }).ok);
+    }
+    assert.ok(closeRound(t, r, { now: r, playerIds: ids }).ok);
+  }
+  return t;
+}
+
+/* ── Ayar ve kayıt ── */
+console.log('\nAyar ve kayıt');
+test('şube seçenekleri tam 8 ve etkinlik ayarından geliyor', () => {
+  assert.deepEqual([...config.sections], ['5-A', '5-B', '5-C', '6-A', '6-B', '7-A', '7-B', '8-A']);
+});
+test('9×9 dışı tahta ayarda ve maçta reddedilir', () => {
+  assert.throws(() => createTournamentConfig({ id: 'x', rules: { boardSize: 13 } }), /BOARD_SIZE_FIXED_9/);
+  assert.throws(() => createMatch({ id: 'm', blackId: 'a', whiteId: 'b', scheduledAt: 0, rules: { ...config.rules, boardSize: 19 } }), /BOARD_SIZE_FIXED_9/);
+});
+test('liste dışı şube kayıtta reddedilir', () => {
+  const r = validateRegistration({ name: 'Ada Kaya', schoolNo: '0457', section: '9-Z', pin: '1234', pinRepeat: '1234' }, config);
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.includes('SECTION_INVALID'));
+});
+test('okul numarası metin olarak saklanır, baştaki sıfır korunur', () => {
+  const r = validateRegistration({ name: 'Ada Kaya', schoolNo: '0457', section: '5-A', pin: '0007', pinRepeat: '0007' }, config);
+  assert.equal(r.value.schoolNo, '0457');
+  assert.equal(r.value.pin, '0007');
+});
+test('şifreler farklıysa açık mesaj', () => {
+  const r = validateRegistration({ name: 'Ada Kaya', schoolNo: '1', section: '5-A', pin: '1234', pinRepeat: '1243' }, config);
+  assert.deepEqual(r.errors, ['PIN_MISMATCH']);
+});
+test('aynı numarayla iki kayıt: tek kart, ikinci başvuru mevcut kaydı değiştirmez', () => {
+  const reg = createRegistry();
+  const v = { name: 'Ada Kaya', schoolNo: '0457', section: '5-A' };
+  const a = registerEntry(reg, v, { id: 'e1', nickname: 'Kızıl Kartal', now: 1 });
+  const b = registerEntry(reg, { ...v, name: 'Başka Biri', section: '8-A' }, { id: 'e2', nickname: 'Mavi Turna', now: 2 });
+  assert.ok(a.ok);
+  assert.deepEqual(b, { ok: false, reason: 'ALREADY_REGISTERED' });
+  assert.equal(reg.byId.size, 1);
+  assert.equal(reg.bySchoolNo.get('0457').name, 'Ada Kaya');
+});
+test('takma adlar benzersiz', () => {
+  const used = new Set();
+  for (let i = 0; i < 300; i++) used.add(assignNickname(used, `s${i}`));
+  assert.equal(used.size, 300);
+});
+test('kural özeti komi ve bay açıklamasını içerir', () => {
+  const s = rulesSummary(config).join(' ');
+  assert.match(s, /3,5 puan komi/);
+  assert.match(s, /Bay geçtiğinde 1 puan alırsın/);
+});
+
+/* ── Kurallar ── */
+console.log('\nKurallar');
+test('dolu nokta, intihar ve basit ko reddedilir', () => {
+  const b = createBoard(9);
+  const put = (c, x, y) => { b.grid[pointOf(9, x, y)] = c; };
+  put(BLACK, 1, 0); put(BLACK, 0, 1); put(BLACK, 1, 2);
+  put(WHITE, 2, 0); put(WHITE, 3, 1); put(WHITE, 2, 2); put(WHITE, 1, 1);
+  b.history = new Set([positionKey(b.grid)]);
+  assert.equal(tryMove(b, BLACK, 1, 1).reason, 'OCCUPIED');
+  const take = tryMove(b, BLACK, 2, 1);
+  assert.ok(take.ok);
+  assert.equal(take.captured.length, 1);
+  commitMove(b, take);
+  assert.equal(tryMove(b, WHITE, 1, 1).reason, 'KO');
+  const corner = createBoard(9);
+  corner.grid[pointOf(9, 1, 0)] = BLACK; corner.grid[pointOf(9, 0, 1)] = BLACK;
+  assert.equal(tryMove(corner, WHITE, 0, 0).reason, 'SUICIDE');
+});
+test('daha uzun döngü reddedilmez, tekrar olarak işaretlenir', () => {
+  const b = createBoard(9);
+  const future = Int8Array.from(b.grid); future[pointOf(9, 4, 4)] = BLACK;
+  b.history.add(positionKey(future));
+  const r = tryMove(b, BLACK, 4, 4);
+  assert.ok(r.ok && r.repeated);
+});
+test('siyah 42, beyaz 39 alan puanı: beyaz 42,5 ile yarım puan kazanır', () => {
+  const grid = new Int8Array(81).map((_, i) => (i < 42 ? BLACK : WHITE));
+  const area = areaScore(grid, 9);
+  assert.equal(area.black, 42); assert.equal(area.white, 39);
+  const r = decideByScore(area.black, area.white, config.rules.komi);
+  assert.equal(r.winner, WHITE); assert.equal(r.white, 42.5); assert.equal(r.margin, 0.5);
+});
+test('tarafsız noktalar sayılmaz, ölü taşlar kaldırılır', () => {
+  const grid = new Int8Array(81).map((_, i) => (i % 9 < 4 ? BLACK : i % 9 > 4 ? WHITE : 0));
+  assert.equal(areaScore(grid, 9).dame.length, 9);
+  const dead = new Set([pointOf(9, 8, 8)]);
+  const g2 = Int8Array.from(grid); g2[pointOf(9, 8, 8)] = BLACK; // beyaz alanda tek siyah taş
+  assert.equal(areaScore(g2, 9, dead).white, 36);
+});
+
+/* ── Saat ── */
+console.log('\nSaat');
+test('20 dakika başlangıç, ilk hamle 12 saniye: 19:58 kalır', () => {
+  const m = started();
+  const r = play(m, B, 4, 4, T0 + 12000, 'req-1');
+  assert.ok(r.ok);
+  assert.equal(m.clock.remaining[BLACK], 20 * MIN - 12000 + 10000);
+  assert.equal(m.clock.remaining[BLACK], 19 * MIN + 58000);
+});
+test('aynı istek tekrar gelirse süre artmaz ve hamle iki kez yazılmaz', () => {
+  const m = started();
+  play(m, B, 4, 4, T0 + 12000, 'req-1');
+  const again = applyCommand(m, { type: 'play', actor: B, x: 4, y: 4, expectedVersion: 2, requestId: 'req-1' }, T0 + 15000);
+  assert.ok(again.duplicate);
+  assert.equal(m.moves.length, 1);
+  assert.equal(m.clock.remaining[BLACK], 19 * MIN + 58000);
+});
+test('reddedilen hamle ek süre getirmez, saat sırası değişmez', () => {
+  const m = started();
+  play(m, B, 4, 4, T0 + 1000);
+  const bad = play(m, W, 4, 4, T0 + 5000);
+  assert.equal(bad.reason, 'OCCUPIED');
+  assert.equal(m.clock.running, WHITE);
+  assert.equal(m.clock.remaining[WHITE], 20 * MIN);
+});
+test('süre bittiyse hamle kabul edilmez, maç süreyle biter', () => {
+  const m = started();
+  const r = play(m, B, 4, 4, T0 + 20 * MIN + 1);
+  assert.equal(r.reason, 'TIMEOUT');
+  assert.equal(m.phase, 'finished');
+  assert.equal(m.result.reason, 'timeout');
+  assert.equal(m.result.winner, WHITE);
+});
+test('yalnız saat işleyen tarafa ait: chargeTurn sırası olmayanı reddeder', () => {
+  const c = createClock(config.rules.clock); startClock(c, BLACK, 0);
+  assert.equal(chargeTurn(c, WHITE, 1000).reason, 'NOT_RUNNING');
+});
+
+/* ── Maç ── */
+console.log('\nMaç');
+test('saat yalnız iki oyuncu hazır ve randevu saati gelince başlar', () => {
+  const m = newMatch();
+  applyCommand(m, { type: 'ready', actor: B }, T0 - 5 * MIN);
+  applyCommand(m, { type: 'ready', actor: W }, T0 - 4 * MIN);
+  assert.equal(m.phase, 'scheduled');
+  tick(m, T0);
+  assert.equal(m.phase, 'playing');
+  assert.equal(m.clock.running, BLACK);
+});
+test('gelmeyen oyuncu: 10 dakika sonra bir kez bildirilir, sonuç otomatik verilmez', () => {
+  const m = newMatch();
+  applyCommand(m, { type: 'ready', actor: B }, T0);
+  assert.equal(tick(m, T0 + 9 * MIN).noShow, null);
+  assert.deepEqual(tick(m, T0 + 10 * MIN).noShow, ['white']);
+  assert.equal(tick(m, T0 + 11 * MIN).noShow, null);
+  assert.equal(m.phase, 'scheduled');
+  assert.equal(m.result, null);
+});
+test('aynı maç sürümüne gelen iki hamleden yalnız biri kabul edilir', () => {
+  const m = started();
+  const v = m.version;
+  const a = applyCommand(m, { type: 'play', actor: B, x: 4, y: 4, expectedVersion: v }, T0 + 1000);
+  const b = applyCommand(m, { type: 'play', actor: B, x: 3, y: 3, expectedVersion: v }, T0 + 1000);
+  assert.ok(a.ok);
+  assert.equal(b.reason, 'STALE_VERSION');
+});
+test('izleyici ve başka masanın oyuncusu hamle gönderemez', () => {
+  const m = started();
+  assert.equal(applyCommand(m, { type: 'play', actor: { role: 'spectator' }, x: 4, y: 4, expectedVersion: m.version }, T0).reason, 'FORBIDDEN');
+  assert.equal(applyCommand(m, { type: 'play', actor: { role: 'player', playerId: 'baska' }, x: 4, y: 4, expectedVersion: m.version }, T0).reason, 'FORBIDDEN');
+  assert.equal(applyCommand(m, { type: 'resolve', actor: B, winner: BLACK, reason: 'referee', note: 'x' }, T0).reason, 'FORBIDDEN');
+  assert.equal(applyCommand(m, { type: 'timeout', actor: W }, T0).reason, 'FORBIDDEN');
+});
+test('sıra kimdeyse o oynar', () => {
+  const m = started();
+  assert.equal(play(m, W, 4, 4, T0).reason, 'NOT_YOUR_TURN');
+});
+test('iki pas → sayım; itiraz → hakem; sonuç kendiliğinden kesinleşmez', () => {
+  const m = started();
+  play(m, B, 4, 4, T0 + 1000); play(m, W, 2, 2, T0 + 2000);
+  pass(m, B, T0 + 3000); pass(m, W, T0 + 4000);
+  assert.equal(m.phase, 'counting');
+  assert.equal(m.clock.running, 0, 'sayımda saatler durur');
+  applyCommand(m, { type: 'disputeScore', actor: W }, T0 + 60000);
+  assert.equal(m.phase, 'review');
+  assert.equal(m.result, null);
+  assert.ok(m.referee.requested);
+  tick(m, T0 + 3 * 60 * MIN);   // bağlantı kopsa da zaman geçse de
+  assert.equal(m.result, null);
+  const v = publicView(m, 'yayin-1', T0);
+  assert.equal(v.grid.length, 81, 'hakem ve izleyici aynı 81 kesişimi görür');
+});
+test('ölü taş işaretleme sonrası iki taraf aynı sayımı onaylarsa sonuç', () => {
+  const m = started();
+  play(m, B, 2, 2, T0 + 1000); play(m, W, 6, 6, T0 + 2000);
+  pass(m, B, T0 + 3000); pass(m, W, T0 + 4000);
+  const mark = applyCommand(m, { type: 'markDead', actor: B, x: 6, y: 6 }, T0 + 5000);
+  assert.ok(mark.ok);
+  applyCommand(m, { type: 'confirmScore', actor: B, deadVersion: 1 }, T0 + 6000);
+  assert.equal(m.phase, 'counting');
+  applyCommand(m, { type: 'confirmScore', actor: W, deadVersion: 1 }, T0 + 7000);
+  assert.equal(m.phase, 'finished');
+  assert.equal(m.result.reason, 'score');
+  assert.equal(m.result.winner, BLACK);
+  assert.equal(m.result.score.black, 81);
+  assert.equal(m.result.score.white, 3.5);
+});
+test('işaret değişince eski onay geçersiz', () => {
+  const m = started();
+  play(m, B, 2, 2, T0 + 1000); play(m, W, 6, 6, T0 + 2000);
+  pass(m, B, T0 + 3000); pass(m, W, T0 + 4000);
+  applyCommand(m, { type: 'confirmScore', actor: B, deadVersion: 0 }, T0 + 5000);
+  applyCommand(m, { type: 'markDead', actor: W, x: 2, y: 2 }, T0 + 6000);
+  assert.equal(applyCommand(m, { type: 'confirmScore', actor: W, deadVersion: 0 }, T0 + 7000).reason, 'STALE_COUNT');
+});
+test('terk ayrı nedenle kaydedilir, terk eden kaybeder', () => {
+  const m = started();
+  applyCommand(m, { type: 'resign', actor: W }, T0 + 1000);
+  assert.equal(m.result.reason, 'resign');
+  assert.equal(m.result.winner, BLACK);
+  assert.equal(resultRecord(m).winnerId, 'pB');
+});
+test('hükmen sonuç yalnız öğretmenden, gerekçeyle; oynanmamış sayılır', () => {
+  const m = newMatch();
+  assert.equal(applyCommand(m, { type: 'resolve', actor: TEACHER, winner: BLACK, reason: 'forfeit' }, T0).reason, 'NOTE_REQUIRED');
+  applyCommand(m, { type: 'resolve', actor: TEACHER, winner: BLACK, reason: 'forfeit', note: 'Beyaz gelmedi, okulda doğrulandı' }, T0 + 20 * MIN);
+  assert.equal(resultRecord(m).played, false);
+});
+test('eski alarm yeni sıraya süre kaybı yazmaz; gerçek dolum maçı bitirir; bitmiş maça etkisiz', () => {
+  const m = started();
+  const firstAlarm = nextAlarm(m);
+  assert.equal(firstAlarm, T0 + 20 * MIN);
+  play(m, B, 4, 4, T0 + 60000);            // siyah oynadı, saat beyazda
+  const stale = applyCommand(m, { type: 'timeout', actor: SYSTEM }, firstAlarm);
+  assert.equal(stale.reason, 'STALE_ALARM');
+  assert.equal(m.phase, 'playing');
+  const real = nextAlarm(m);
+  assert.ok(applyCommand(m, { type: 'timeout', actor: SYSTEM }, real).ok);
+  assert.equal(m.result.reason, 'timeout');
+  assert.equal(m.result.winner, BLACK);
+  const late = applyCommand(m, { type: 'timeout', actor: SYSTEM }, real + 5000);
+  assert.equal(late.reason, 'STALE_ALARM');
+});
+test('duraklatma saati durdurur, devam ettirme kaldığı yerden sürer', () => {
+  const m = started();
+  applyCommand(m, { type: 'pause', actor: TEACHER }, T0 + 60000);
+  assert.equal(play(m, B, 4, 4, T0 + 120000).reason, 'PAUSED');
+  applyCommand(m, { type: 'resume', actor: TEACHER }, T0 + 10 * MIN);
+  play(m, B, 4, 4, T0 + 10 * MIN + 5000);
+  assert.equal(m.clock.remaining[BLACK], 20 * MIN - 65000 + 10000);
+});
+test('tahta hamle geçmişinden yeniden kurulur', () => {
+  const m = started();
+  [[B, 2, 2], [W, 6, 6], [B, 2, 6], [W, 6, 2]].forEach(([a, x, y], i) => play(m, a, x, y, T0 + (i + 1) * 1000));
+  pass(m, B, T0 + 9000);
+  assert.equal(positionKey(rebuildBoard(m.moves).grid), positionKey(m.board.grid));
+});
+test('girişsiz yayında kimlik, ad, şube, randevu yok', () => {
+  const m = started();
+  play(m, B, 4, 4, T0 + 1000);
+  const json = JSON.stringify(publicView(m, 'r4nd0m', T0 + 2000));
+  for (const banned of ['pB', 'pW', 'blackId', 'whiteId', 'scheduledAt', 'players', 'chat', 'section']) assert.ok(!json.includes(banned), banned);
+  assert.match(json, /"table":12/);
+});
+
+/* ── Sohbet ── */
+console.log('\nSohbet');
+test('mesajlar yalnız oyun ve sayımda kabul edilir; bitince olağan sohbet silinir', () => {
+  const c = createChat();
+  assert.equal(sendChat(c, { matchPhase: 'scheduled', color: BLACK, messageId: 'a', phraseId: 'hello', now: 0 }).reason, 'CHAT_CLOSED');
+  assert.ok(sendChat(c, { matchPhase: 'playing', color: BLACK, messageId: 'b', phraseId: 'hello', now: 0 }).ok);
+  assert.equal(sendChat(c, { matchPhase: 'playing', color: WHITE, messageId: 'c', phraseId: 'countTogether', now: 0 }).reason, 'INVALID_PHRASE');
+  assert.ok(sendChat(c, { matchPhase: 'counting', color: WHITE, messageId: 'd', phraseId: 'countTogether', now: 0 }).ok);
+  assert.equal(sendChat(c, { matchPhase: 'finished', color: WHITE, messageId: 'e', phraseId: 'thanks', now: 9000 }).reason, 'CHAT_CLOSED');
+  clearChatOnFinish(c);
+  assert.equal(chatHistory(c, BLACK).length, 0);
+});
+test('izleyici ve başka masanın oyuncusu sohbeti okuyamaz, yazamaz', () => {
+  const c = createChat();
+  sendChat(c, { matchPhase: 'playing', color: BLACK, messageId: 'a', phraseId: 'hello', now: 0 });
+  assert.deepEqual(chatHistory(c, 0), []);
+  assert.equal(sendChat(c, { matchPhase: 'playing', color: 0, messageId: 'x', phraseId: 'hello', now: 0 }).reason, 'FORBIDDEN');
+});
+test('mesaj ve hamle aynı anda: tek hamle, tek saat artışı; sohbet sürümü etkilemez', () => {
+  const m = started();
+  const c = createChat();
+  const v = m.version;
+  sendChat(c, { matchPhase: m.phase, color: BLACK, messageId: 'a', phraseId: 'goodGame', now: T0 + 2000 });
+  assert.equal(m.version, v);
+  play(m, B, 4, 4, T0 + 2000);
+  assert.equal(m.moves.length, 1);
+  assert.equal(m.clock.remaining[BLACK], 20 * MIN - 2000 + 10000);
+});
+test('çift mesaj, geçersiz ifade ve 3 saniye sınırı', () => {
+  const c = createChat();
+  sendChat(c, { matchPhase: 'playing', color: BLACK, messageId: 'a', phraseId: 'hello', now: 0 });
+  assert.ok(sendChat(c, { matchPhase: 'playing', color: BLACK, messageId: 'a', phraseId: 'hello', now: 100 }).duplicate);
+  assert.equal(sendChat(c, { matchPhase: 'playing', color: BLACK, messageId: 'b', phraseId: '<script>', now: 5000 }).reason, 'INVALID_PHRASE');
+  assert.equal(sendChat(c, { matchPhase: 'playing', color: BLACK, messageId: 'c', phraseId: 'thanks', now: 2000 }).reason, 'RATE_LIMITED');
+  assert.equal(chatHistory(c, BLACK).length, 1);
+});
+test('bildirim rakibe gösterilmez; sessize alma sistem duyurularını gizlemez', () => {
+  const c = createChat();
+  sendChat(c, { matchPhase: 'playing', color: WHITE, messageId: 'w1', phraseId: 'hello', now: 0 });
+  assert.ok(reportChat(c, { color: BLACK, seq: 1, reason: 'rahatsız edici', now: 10, matchId: 'm1', players: { 1: 'pB', 2: 'pW' } }).ok);
+  assert.ok(!JSON.stringify(chatHistory(c, WHITE)).includes('report'));
+  muteChat(c, BLACK, true);
+  systemMessage(c, 'refereeCalled', 20);
+  const seen = chatHistory(c, BLACK);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].text, 'Hakem çağrıldı.');
+  assert.equal(c.reports[0].reporterId, 'pB');
+});
+test('hakem çağrısı ve saat sessize almadan etkilenmez', () => {
+  const m = started();
+  const r = applyCommand(m, { type: 'callReferee', actor: B }, T0 + 1000);
+  assert.ok(r.ok && m.referee.requested);
+  assert.equal(m.clock.running, BLACK);
+});
+test('öğretmen masanın sohbetini kapatabilir; duraklamada mesaj yok', () => {
+  const c = createChat();
+  assert.equal(sendChat(c, { matchPhase: 'playing', paused: true, color: BLACK, messageId: 'p', phraseId: 'hello', now: 0 }).reason, 'PAUSED');
+  disableChat(c);
+  assert.equal(sendChat(c, { matchPhase: 'playing', color: BLACK, messageId: 'q', phraseId: 'hello', now: 0 }).reason, 'CHAT_DISABLED');
+});
+
+/* ── Eşleştirme ── */
+console.log('\nEşleştirme');
+test('ağırlıklı tam eşleştirme 400 rastgele grafikte kaba kuvvetle aynı', () => {
+  const rnd = seededRandom(11);
+  for (let t = 0; t < 400; t++) {
+    const n = 2 + Math.floor(rnd() * 7), edges = [];
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (rnd() < 0.5) edges.push([i, j, Math.floor(rnd() * 15)]);
+    if (!edges.length || edges.length > 16) continue;
+    const mate = maxWeightMatching(edges, { maxCardinality: true });
+    let card = 0, w = 0;
+    for (const [i, j, wt] of edges) if (mate[i] === j) { card++; w += wt; }
+    let best = [0, 0];
+    const used = new Array(n).fill(false);
+    (function rec(k, c, s) {
+      if (k === edges.length) { if (c > best[0] || (c === best[0] && s > best[1])) best = [c, s]; return; }
+      rec(k + 1, c, s);
+      const [i, j, wt] = edges[k];
+      if (!used[i] && !used[j]) { used[i] = used[j] = true; rec(k + 1, c + 1, s + wt); used[i] = used[j] = false; }
+    })(0, 0, 0);
+    assert.deepEqual([card, w], best);
+  }
+});
+test('A 17 veya 18, B yalnız 17, C yalnız 18, D yalnız 17 → A–C 18.00, B–D 17.00', () => {
+  const r = pairRound({ round: 1, slotMode: true, seed: 1, players: [
+    { id: 'A', section: '5-A', slots: ['17', '18'] }, { id: 'B', section: '5-B', slots: ['17'] },
+    { id: 'C', section: '5-C', slots: ['18'] }, { id: 'D', section: '6-A', slots: ['17'] }] });
+  const key = p => [p.blackId, p.whiteId].sort().join('–');
+  const got = Object.fromEntries(r.pairs.map(p => [key(p), p.slot]));
+  assert.deepEqual(got, { 'A–C': '18', 'B–D': '17' });
+  assert.deepEqual(r.unpaired, []);
+});
+test('ortak saat yok: ek saat talebi görünür, bay ya da puan yok', () => {
+  const r = pairRound({ round: 1, slotMode: true, seed: 1, players: [
+    { id: 'A', section: '5-A', slots: ['17'] }, { id: 'B', section: '5-B', slots: ['17'] }, { id: 'C', section: '5-C', slots: ['19'] }] });
+  assert.equal(r.pairs.length, 1);
+  assert.equal(r.bye, null);
+  assert.deepEqual(r.unpaired, ['C']);
+  assert.equal(r.reasons[0].code, 'NO_COMMON_SLOT');
+});
+test('birden çok ortak saatte daha az yoğun saat önerilir', () => {
+  // A ve B diğerleriyle daha önce oynadı: yalnız birbirleriyle eşleşebilirler.
+  const history = buildHistory(['C', 'D', 'E', 'F'].flatMap((o, i) => [
+    { round: 1, blackId: 'A', whiteId: o }, { round: 1, blackId: o, whiteId: 'B' }]));
+  const r = pairRound({ round: 2, slotMode: true, seed: 2, history, players: [
+    { id: 'A', section: '5-A', slots: ['17', '18'] }, { id: 'B', section: '5-B', slots: ['17', '18'] },
+    { id: 'C', section: '5-C', slots: ['17'] }, { id: 'D', section: '6-A', slots: ['17'] }, { id: 'E', section: '6-B', slots: ['17'] }, { id: 'F', section: '7-A', slots: ['17'] }] });
+  const ab = r.pairs.find(p => [p.blackId, p.whiteId].sort().join('') === 'AB');
+  assert.ok(ab, 'A ve B eşleşmeli');
+  assert.equal(ab.slot, '18');
+  assert.deepEqual(ab.alternatives, ['17']);
+});
+test('ilk turda mümkünse farklı şubeler', () => {
+  const r = pairRound({ round: 1, slotMode: true, seed: 3, players: students(16) });
+  const sec = new Map(students(16).map(p => [p.id, p.section]));
+  assert.equal(r.pairs.filter(p => sec.get(p.blackId) === sec.get(p.whiteId)).length, 0);
+});
+test('aynı tohum aynı kura, farklı tohum farklı olabilir', () => {
+  const a = pairRound({ round: 1, slotMode: true, seed: 'x', players: students(16) });
+  const b = pairRound({ round: 1, slotMode: true, seed: 'x', players: students(16) });
+  assert.deepEqual(a.pairs, b.pairs);
+});
+test('küçük havuz ön kontrolü nedeni gösterir', () => {
+  assert.deepEqual(checkFeasibility(4, 5), { ok: false, reason: 'NOT_ENOUGH_OPPONENTS', need: 6 });
+  assert.ok(checkFeasibility(6, 5).ok);
+  assert.ok(checkFeasibility(5, 5).ok);
+});
+test('16 kişi, 5 tur: tur başına 8 masa, 40 maç, herkes 5 farklı rakip', () => {
+  const t = simulate(students(16));
+  const games = t.rounds.flatMap(r => r.matches);
+  assert.equal(games.length, 40);
+  t.rounds.forEach(r => { assert.equal(r.matches.length, 8); assert.equal(r.bye, null); });
+  const opp = new Map();
+  for (const g of games) {
+    for (const [a, b] of [[g.blackId, g.whiteId], [g.whiteId, g.blackId]]) { if (!opp.has(a)) opp.set(a, new Set()); opp.get(a).add(b); }
+  }
+  assert.equal(opp.size, 16);
+  for (const s of opp.values()) assert.equal(s.size, 5);
+});
+test('17 kişi, 5 tur: 40 maç ve 5 farklı bay', () => {
+  const t = simulate(students(17), 'baska');
+  assert.equal(t.rounds.flatMap(r => r.matches).length, 40);
+  const byes = t.rounds.map(r => r.bye);
+  assert.ok(byes.every(Boolean));
+  assert.equal(new Set(byes).size, 5);
+});
+test('bay en düşük puanlı ve daha önce bay geçmemiş oyuncuya', () => {
+  const players = students(5, []);
+  const history = buildHistory([], [{ round: 1, playerId: 'p01' }]);
+  const r = pairRound({ round: 2, players, points: { p01: 1, p02: 0, p03: 1, p04: 1, p05: 0 }, history, seed: 4 });
+  assert.ok(['p02', 'p05'].includes(r.bye));
+});
+test('renk dengesi: daha çok siyah oynayan beyaz alır', () => {
+  const history = buildHistory([{ round: 1, blackId: 'a', whiteId: 'x' }, { round: 2, blackId: 'a', whiteId: 'y' }, { round: 1, blackId: 'z', whiteId: 'b' }]);
+  const r = pairRound({ round: 3, players: [{ id: 'a', section: '5-A' }, { id: 'b', section: '5-B' }], history, seed: 1 });
+  assert.equal(r.pairs[0].whiteId, 'a');
+});
+
+/* ── Tur yönetimi ve sıralama ── */
+console.log('\nTur yönetimi ve sıralama');
+test('öğretmen iki kez yayınlar: aynı masalar döner, kopya oluşmaz', () => {
+  const t = createTournament(config);
+  const d = draftRound(t, { participants: students(8), seed: 1, now: 0 });
+  const a = publishRound(t, 1, d.round.draftVersion, { now: 1 });
+  const b = publishRound(t, 1, d.round.draftVersion, { now: 2 });
+  assert.ok(b.duplicate);
+  assert.deepEqual(a.matches, b.matches);
+  assert.equal(t.rounds.length, 1);
+  assert.equal(publishRound(t, 1, 99, { now: 3 }).reason, 'ALREADY_PUBLISHED');
+  assert.ok(t.rulesLocked);
+});
+test('aynı sonuç ikinci kez gelirse puan bir kez yazılır', () => {
+  const t = createTournament(config);
+  const d = draftRound(t, { participants: students(2), seed: 1, now: 0 });
+  const { matches } = publishRound(t, 1, d.round.draftVersion, { now: 1 });
+  const m = matches[0];
+  const rec = { matchId: m.id, round: 1, version: 7, blackId: m.blackId, whiteId: m.whiteId, winnerId: m.blackId, reason: 'score', played: true };
+  recordResult(t, rec);
+  assert.ok(recordResult(t, rec).duplicate);
+  assert.equal(recordResult(t, { ...rec, version: 8, winnerId: m.whiteId }).reason, 'USE_CORRECTION');
+  const st = currentStandings(t, [m.blackId, m.whiteId]);
+  assert.equal(st.find(r => r.id === m.blackId).points, 1);
+});
+test('turu kapatmadan önce kesinleşmeyen masalar listelenir', () => {
+  const t = createTournament(config);
+  const d = draftRound(t, { participants: students(4), seed: 1, now: 0 });
+  publishRound(t, 1, d.round.draftVersion, { now: 1 });
+  const r = closeRound(t, 1, { now: 2 });
+  assert.equal(r.reason, 'UNFINISHED');
+  assert.equal(r.unfinished.length, 2);
+  assert.equal(draftRound(t, { participants: students(4), seed: 1, now: 3 }).reason, 'PREVIOUS_ROUND_OPEN');
+});
+test('beşinci tur kapanınca tablo sabitlenir, altıncı tur reddedilir', () => {
+  const players = students(16);
+  const t = simulate(players);
+  assert.equal(t.status, 'final');
+  assert.ok(Object.isFrozen(t.finalStandings));
+  assert.equal(draftRound(t, { participants: players, seed: 1, now: 9 }).reason, 'TOURNAMENT_FINAL');
+});
+test('hakem düzeltmesi önce önizlenir, gerekçe ister, eşleşmeleri değiştirmez', () => {
+  const players = students(6);
+  const t = createTournament(config);
+  const ids = players.map(p => p.id);
+  const d = draftRound(t, { participants: players, seed: 1, now: 0 });
+  const { matches } = publishRound(t, 1, d.round.draftVersion, { now: 1 });
+  matches.forEach(m => recordResult(t, { matchId: m.id, round: 1, version: 1, blackId: m.blackId, whiteId: m.whiteId, winnerId: m.blackId, reason: 'score', played: true }));
+  closeRound(t, 1, { now: 2, playerIds: ids });
+  const d2 = draftRound(t, { participants: players, seed: 1, now: 3 });
+  publishRound(t, 2, d2.round.draftVersion, { now: 4 });
+  const m = matches[0];
+  const fix = { matchId: m.id, round: 1, version: 2, blackId: m.blackId, whiteId: m.whiteId, winnerId: m.whiteId, reason: 'referee', played: true };
+  const preview = previewCorrection(t, fix, ids);
+  assert.ok(preview.laterPublished);
+  assert.ok(preview.changes.length >= 2);
+  assert.equal(applyCorrection(t, fix, { now: 5 }).reason, 'NOTE_REQUIRED');
+  const before = JSON.stringify(t.rounds[1].matches);
+  assert.ok(applyCorrection(t, fix, { note: 'Sayım hatası, iki oyuncuyla kontrol edildi', now: 5 }).ok);
+  assert.equal(JSON.stringify(t.rounds[1].matches), before);
+  assert.equal(t.audit.at(-1).action, 'correctResult');
+});
+test('SOS, SODOS ve paylaşılan derece; bay rakip katkısı vermez', () => {
+  const st = computeStandings(['a', 'b', 'c', 'd'], [
+    { blackId: 'a', whiteId: 'b', winnerId: 'a', played: true },
+    { blackId: 'c', whiteId: 'd', winnerId: 'c', played: true },
+    { blackId: 'a', whiteId: 'c', winnerId: 'a', played: true },
+  ], [{ playerId: 'd' }]);
+  const row = id => st.find(r => r.id === id);
+  assert.equal(row('a').points, 2);
+  assert.equal(row('a').sos, 0 + 1);      // b:0, c:1
+  assert.equal(row('a').sodos, 1);
+  assert.equal(row('d').points, 1);
+  assert.equal(row('d').sos, 1);          // yalnız c; bay katkı vermez
+  const tie = computeStandings(['x', 'y'], [], []);
+  assert.equal(tie[0].rank, 1); assert.equal(tie[1].rank, 1); assert.ok(tie[0].shared);
+});
+test('hükmen maç puan verir ama SOS/SODOS katkısı vermez', () => {
+  const st = computeStandings(['a', 'b'], [{ blackId: 'a', whiteId: 'b', winnerId: 'a', played: false }]);
+  assert.equal(st[0].points, 1); assert.equal(st[0].sos, 0); assert.equal(st[0].sodos, 0);
+});
+test('CSV şifre ve okul numarası içermez', () => {
+  const csv = standingsCsv(computeStandings(['a'], []), () => ({ name: 'Ada Kaya', section: '5-A' }));
+  assert.match(csv, /Ada Kaya/);
+  assert.ok(!/numara|şifre|pin/i.test(csv));
+});
+
+console.log(`\nToplam: ${passed + failed}  ✓ ${passed}  ✗ ${failed}`);
+if (failed) process.exit(1);

@@ -248,3 +248,21 @@ SGF işaretler: `TR[...]` = üçgen, `SQ[...]` = kare, `CR[...]` = daire
      cümlesi anlatır, "handikap" ya da "önden" sözcükleri kullanılmaz.
    - **Test:** `npm run test-ai`, `npm run test-robot` (sahte worker),
      `npm run test-robot-engine` (gerçek model, ağ gerekir, test-all dışında).
+
+11. **Okul turnuvası (`core/tournament/`, geliştirmede)** — saf çekirdek; DOM, ağ
+   ve saat bilmez, zaman (`now`) ve kimlik (`actor`) dışarıdan gelir. Aynı modüller
+   tarayıcıda ve Cloudflare Durable Object'te çalışacak (sunucu henüz yok).
+   - **Tek ayar kaynağı:** `config.js` — 8 şube, 5 tur, 9×9 sabit (başka boyut
+     reddedilir), komi 3,5, 20 dk + 10 sn Fischer, 75 dk randevu. Kayıt, filtre,
+     rapor ve testler şube listesini buradan okur.
+   - **Kurallar ayrı:** `rules.js` robot (`goAI.js`) ve ders (`ruleEngine.js`)
+     motorlarından bağımsızdır; sunucu paketine robot kodu girmesin. Basit ko
+     reddedilir, daha uzun tekrar reddedilmez, hakeme işaretlenir.
+   - **Maç:** `match.js` tek giriş `applyCommand`; renk oturumdaki kimlikten çıkar,
+     `requestId` tekrarı etkisizdir, `expectedVersion` eşzamanlı hamleyi eler.
+     Sonuç hiçbir zaman otomatik hükmen verilmez.
+   - **Eşleştirme:** `pairing.js` + `matching.js` (Edmonds blossom, en büyük
+     ağırlıklı tam eşleştirme). Basit sıralı eşlemeye geri dönme: son çifti
+     çıkmaza sokar. Ortak saati olmayan bay almaz, `unpaired` döner.
+   - **Sohbet:** `chat.js` yalnız hazır ifade kimliği kabul eder; maç bitince silinir.
+   - **Test:** `npm run test-tournament` (brief v4 kabul denemeleri, kurgusal veri).
