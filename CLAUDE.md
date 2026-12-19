@@ -251,7 +251,7 @@ SGF işaretler: `TR[...]` = üçgen, `SQ[...]` = kare, `CR[...]` = daire
 
 11. **Okul turnuvası (`core/tournament/`, geliştirmede)** — saf çekirdek; DOM, ağ
    ve saat bilmez, zaman (`now`) ve kimlik (`actor`) dışarıdan gelir. Aynı modüller
-   tarayıcıda ve Cloudflare Durable Object'te çalışacak (sunucu henüz yok).
+   tarayıcıda ve Cloudflare Durable Object'te çalışır (`server/`).
    - **Tek ayar kaynağı:** `config.js` — 8 şube, 5 tur, 9×9 sabit (başka boyut
      reddedilir), komi 3,5, 20 dk + 10 sn Fischer, 75 dk randevu. Kayıt, filtre,
      rapor ve testler şube listesini buradan okur.
@@ -280,3 +280,11 @@ SGF işaretler: `TR[...]` = üçgen, `SQ[...]` = kare, `CR[...]` = daire
      Tarayıcı: `npm run test-tournament-browser` kendi Wrangler'ını geçici durumla
      açar (önce bir kez `cd server && npm install && npm run secrets`); `test-all`
      içinde değildir. Sunucu: `cd server && npm run dev` + `npm run e2e`.
+   - **Dağıtım:** `server/wrangler.toml` içinde `[env.production]` (workers.dev,
+     yalnız antalyago.net kökenleri). `npm run deploy:check` hiçbir şey yüklemez;
+     `npm run deploy` gerçek dağıtımdır ve kullanıcı onayı ister. Sırları
+     `npm run secrets:prod` kurar, öğretmen kendi terminalinde çalıştırır
+     (parola ve doğrulama sırrı yalnız orada görünür). `PIN_PEPPER` kurulduktan
+     sonra değiştirilmez: bütün öğrenci şifreleri geçersiz olur. Yayındaki
+     sayfa sunucuyu yalnız `turnuva.html`'deki `data-turnuva-api` ile bulur;
+     `?api=` yalnız yerelde geçerlidir.

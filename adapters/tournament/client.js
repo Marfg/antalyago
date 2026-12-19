@@ -9,13 +9,19 @@
 
 const TOKEN_KEY = 'antalyago-turnuva-oturum';
 
-/** API adresi: ?api= > <html data-turnuva-api> > yerelde 127.0.0.1:8787. */
+/**
+ * API adresi: yerelde ?api= > <html data-turnuva-api> > 127.0.0.1:8787.
+ * Yayındaki sitede yalnız data-turnuva-api geçerlidir: ?api= orada yok
+ * sayılır, yoksa biri öğrencilere başka sunucuya giden bir bağlantı
+ * gönderip şifreleri toplayabilirdi.
+ */
 export function apiBase() {
-  const q = new URLSearchParams(location.search).get('api');
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const q = local ? new URLSearchParams(location.search).get('api') : null;
   if (q && /^https?:\/\/[^/]+$/.test(q)) return q;
   const attr = document.documentElement.dataset.turnuvaApi;
   if (attr) return attr;
-  if (['localhost', '127.0.0.1'].includes(location.hostname)) return 'http://127.0.0.1:8787';
+  if (local) return 'http://127.0.0.1:8787';
   return null;
 }
 
