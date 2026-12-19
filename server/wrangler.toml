@@ -1,5 +1,8 @@
-# Okul turnuvası sunucusu. Şimdilik YALNIZ yerel geliştirme: `npm run dev`.
-# Hesap, dağıtım, DNS ve ücretli plan bu aşamanın dışında.
+# Okul turnuvası sunucusu.
+#   Yerel geliştirme: `npm run dev` (üstteki ayarlar).
+#   Üretim: `npm run deploy` (aşağıdaki [env.production]); sırlar için
+#   önce `npm run secrets:prod`. Ücretsiz planda çalışır; DNS gerekmez,
+#   adres antalyago-turnuva.<hesap>.workers.dev olur.
 name = "antalyago-turnuva"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
@@ -22,3 +25,21 @@ new_sqlite_classes = ["TournamentObject", "MatchObject"]
 [vars]
 TOURNAMENT_ID = "pilot"
 ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
+
+# Üretim. Bağlantılar (bindings) ortama miras geçmez, burada yinelenir.
+[env.production]
+name = "antalyago-turnuva"
+workers_dev = true
+preview_urls = false
+
+[[env.production.durable_objects.bindings]]
+name = "TOURNAMENT"
+class_name = "TournamentObject"
+
+[[env.production.durable_objects.bindings]]
+name = "MATCH"
+class_name = "MatchObject"
+
+[env.production.vars]
+TOURNAMENT_ID = "pilot"
+ALLOWED_ORIGINS = "https://antalyago.net,https://www.antalyago.net"
