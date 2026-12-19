@@ -268,6 +268,14 @@ SGF işaretler: `TR[...]` = üçgen, `SQ[...]` = kare, `CR[...]` = daire
      ağırlıklı tam eşleştirme). Basit sıralı eşlemeye geri dönme: son çifti
      çıkmaza sokar. Ortak saati olmayan bay almaz, `unpaired` döner.
    - **Sohbet:** `chat.js` yalnız hazır ifade kimliği kabul eder; maç bitince silinir.
+   - **Ad gizliliği:** `seal.js` — öğrenci adı ve okul numarası öğrencinin
+     tarayıcısında öğretmen anahtarıyla şifrelenir (ECDH P-256 + AES-GCM), sunucu
+     yalnız `agt1.` jetonu saklar ve çözemez. Okul numarası sunucuda yalnız
+     HMAC arama özetiyle (`schoolNoKey`) aranır. Öğretmenin gizli anahtarı
+     sunucuda anahtar parolasıyla (PBKDF2) sarılı durur; panel jetonları
+     tarayıcıda çözer (`T` sarmalayıcısı, `revealDeep`). Anahtar yokken kayıt
+     kapalıdır; kayıt başlayınca anahtar değiştirilemez. Sunucu kodunda düz ad
+     ya da düz numara saklayan yeni alan açma.
    - **Test:** `npm run test-tournament` (brief v4 kabul denemeleri, kurgusal veri).
      Tarayıcı: `npm run test-tournament-browser` kendi Wrangler'ını geçici durumla
      açar (önce bir kez `cd server && npm install && npm run secrets`); `test-all`

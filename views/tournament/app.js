@@ -11,13 +11,38 @@
  *   #kart        katılımcı kartı          #mac-<id> maç
  *   #izle        canlı masalar            #izle-<publicId> masa izleme
  *   #ogretmen    öğretmen paneli (Kayıtlar · Tur · Canlı · Sonuçlar)
+ *
+ * Ad ve okul numarası öğrencinin tarayıcısında öğretmen anahtarıyla
+ * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
+ * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, ApiError } from '../../adapters/tournament/client.js';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js';
+import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js';
+import { validateIdentity } from '../../core/tournament/registration.js';
 import { renderBoard, coordName } from './board.js';
 import { rebuildBoard } from '../../core/tournament/match.js';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
+
+/* Öğretmenin çözülmüş anahtarı (yalnız bu tarayıcıda) ve jeton → ad önbelleği. */
+let teacherKey = null;
+const revealCache = new Map();
+const reveal = v => (teacherKey ? revealDeep(v, teacherKey, revealCache) : Promise.resolve(v));
+/** Öğretmen API'si: her yanıt, ekrana çıkmadan önce bu tarayıcıda çözülür. */
+const T = new Proxy(api.teacher, {
+  get: (target, k) => (typeof target[k] !== 'function' ? target[k] : async (...args) => {
+    const r = await target[k](...args);
+    return k === 'csv' ? (teacherKey ? revealText(r, teacherKey, revealCache) : r) : reveal(r);
+  }),
+});
+async function teacherLogout() {
+  await clearTeacherKey();
+  teacherKey = null; revealCache.clear();
+  await api.logout();
+  go('');
+}
 let disposers = [];
 let info = null;
 
@@ -135,13 +160,14 @@ function registerStep(n) {
       h('label', { for: 'tn-name', text: 'Adın ve soyadın' }), name,
       h('label', { for: 'tn-no', text: 'Okul numaran' }), no,
       h('p', { class: 'tn-label', text: 'Şuben' }), chips,
-      h('p', { class: 'tn-note', text: 'Adını ve numaranı yalnızca sen ve turnuva öğretmenin görebilir. İzleyenler taş renklerini görür.' }),
+      h('p', { class: 'tn-note', text: 'Adın ve numaran bu cihazda şifrelenip gönderilir; yalnızca turnuva öğretmenin açabilir. İzleyenler taş renklerini görür.' }),
       err,
       h('div', { class: 'tn-row' }, btn('Geri', () => go(''), 'tn-btn tn-ghost'),
         btn('Devam', () => {
-          draft.name = name.value.trim(); draft.schoolNo = no.value.trim(); saveDraft();
-          if (draft.name.split(/\s+/).length < 2) return (err.textContent = 'Adını ve soyadını yaz.');
-          if (!/^\d{1,8}$/.test(draft.schoolNo)) return (err.textContent = 'Okul numaran yalnız rakamlardan oluşmalı.');
+          const idv = validateIdentity({ name: name.value, schoolNo: no.value });
+          draft.name = idv.value?.name ?? name.value.trim(); draft.schoolNo = idv.value?.schoolNo ?? no.value.trim(); saveDraft();
+          if (idv.errors?.includes('NAME_REQUIRED')) return (err.textContent = 'Adını ve soyadını yaz.');
+          if (idv.errors?.includes('SCHOOL_NO_INVALID')) return (err.textContent = 'Okul numaran yalnız rakamlardan oluşmalı.');
           if (!draft.section) return (err.textContent = 'Şubeni seç.');
           go('kayit-2');
         }, 'tn-btn tn-primary')));
@@ -165,9 +191,11 @@ function registerStep(n) {
   const submit = btn('Kartımı oluştur', async () => {
     if (!/^\d{4}$/.test(pin.value)) return (err.textContent = 'Dört rakam seç.');
     if (pin.value !== pin2.value) return (err.textContent = 'Şifreler aynı değil. Bir daha deneyelim.');
+    if (!info.teacherKey) return (err.textContent = 'Kayıt şu an kapalı. Turnuva öğretmenine danış.');
     submit.disabled = true;
     try {
-      await api.register({ name: draft.name, schoolNo: draft.schoolNo, section: draft.section, pin: pin.value, pinRepeat: pin2.value, availability: draft.avail });
+      const [sealedName, sealedNo] = await Promise.all([seal(draft.name, info.teacherKey), seal(draft.schoolNo, info.teacherKey)]);
+      await api.register({ name: sealedName, schoolNoSealed: sealedNo, schoolNo: draft.schoolNo, section: draft.section, pin: pin.value, pinRepeat: pin2.value, availability: draft.avail }, draft.name);
       try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* */ }
       go('kart');
     } catch (e) { showError(err, e); submit.disabled = false; }
@@ -281,7 +309,7 @@ async function card() {
     }))) : h('p', { class: 'tn-note', text: 'Henüz oyun yok.' }));
   screen(
     h('div', { class: 'tn-cardhead' },
-      h('div', {}, h('h1', { text: me.name }), h('p', { class: 'tn-note', text: `${me.section} · turnuva adın: ${me.nickname}` })),
+      h('div', {}, h('h1', { text: myName.read() || me.nickname }), h('p', { class: 'tn-note', text: `${me.section} · turnuva adın: ${me.nickname}` })),
       h('div', { class: 'tn-score' }, h('span', { text: `${me.round.current}/${me.round.total} tur` }), h('b', { text: `${me.points} puan` }))),
     nextBox, availBox, hist,
     btn('Çıkış yap', async () => { await api.logout(); go(''); }, 'tn-btn tn-ghost'),
@@ -325,8 +353,9 @@ function clockTicker(getView, els) {
   return paint;
 }
 
-function match(matchId) {
+async function match(matchId) {
   if (!session.read()) return go('giris');
+  if (session.read()?.role === 'teacher' && !(await ensureTeacherKey())) return go('ogretmen');
   const reviewState = { idx: null }; // öğretmenin yerel hamle incelemesi; null = canlı
   let view = null, unread = 0, chatOpen = window.matchMedia('(min-width: 900px)').matches, busy = false;
   const status = h('p', { class: 'tn-status', role: 'status' });
@@ -438,7 +467,12 @@ function match(matchId) {
   }
 
   const theirs = v => (v?.chat || []).filter(m => !m.mine && !m.system).length;
-  const onState = v => {
+  let stateSeq = 0;
+  const onState = raw => {
+    const seq = ++stateSeq;
+    (isTeacher ? reveal(raw) : Promise.resolve(raw)).then(v => { if (seq === stateSeq) applyState(v); });
+  };
+  const applyState = v => {
     const before = view ? theirs(view) : null;
     view = { ...v, receivedAt: Date.now() };
     if (!chatOpen && before !== null && theirs(view) > before) unread += theirs(view) - before; // odak değişmez
@@ -512,11 +546,72 @@ function teacherLogin() {
     btn('Geri', () => go(''), 'tn-btn tn-ghost'));
 }
 
+/** Bu tarayıcıda açılmış anahtar sunucudakiyle aynıysa onu kullanır. */
+let keyStatus = null;
+async function ensureTeacherKey() {
+  if (teacherKey) return teacherKey;
+  keyStatus = await api.teacher.key();
+  const local = await loadTeacherKey();
+  if (local && keyStatus.publicKey && local.x === keyStatus.publicKey.x) teacherKey = local.key;
+  else if (local) await clearTeacherKey();
+  return teacherKey;
+}
+
+/** İlk girişte anahtar oluşturma; başka cihazda ya da yeniden girişte anahtarı açma. */
+function teacherKeyScreen() {
+  const err = errorBox();
+  const st = keyStatus;
+  const pw = id => h('input', { id, class: 'tn-input', type: 'password', autocomplete: 'new-password', minlength: MIN_PASSPHRASE });
+  const busyBtn = (label, fn) => {
+    const b = btn(label, async () => {
+      b.disabled = true; const old = b.textContent; b.textContent = 'Hazırlanıyor…'; err.textContent = '';
+      try { await fn(); } catch (e) { showError(err, e); } finally { b.disabled = false; b.textContent = old; }
+    }, 'tn-btn tn-primary tn-big');
+    return b;
+  };
+  const create = () => {
+    const p1 = pw('tn-kp1'), p2 = pw('tn-kp2');
+    screen(h('h1', { text: 'Ad şifreleme anahtarı' }),
+      h('p', { text: 'Öğrencilerin adı ve okul numarası, kendi cihazlarında bu anahtarla şifrelenip gönderilir. Sunucu adları göremez; yalnız siz, bu parolayla açabilirsiniz.' }),
+      h('p', { class: 'tn-error', text: 'Bu parolayı unutursanız öğrenci adları kurtarılamaz. Bir kâğıda yazıp güvenli bir yerde saklayın.' }),
+      h('label', { for: 'tn-kp1', text: `Anahtar parolası (en az ${MIN_PASSPHRASE} karakter, giriş parolanızdan farklı)` }), p1,
+      h('label', { for: 'tn-kp2', text: 'Anahtar parolasını tekrar yazın' }), p2, err,
+      busyBtn('Anahtarı oluştur', async () => {
+        if (p1.value.length < MIN_PASSPHRASE) { err.textContent = `Parola en az ${MIN_PASSPHRASE} karakter olmalı.`; return; }
+        if (p1.value !== p2.value) { err.textContent = 'Parolalar aynı değil.'; return; }
+        const keys = await generateTeacherKeys();
+        const wrapped = await wrapPrivateKey(keys.privateKey, p1.value);
+        await api.teacher.setKey(keys.publicJwk, wrapped);
+        teacherKey = await unwrapPrivateKey(wrapped, p1.value);   // dışa aktarılamayan kopya
+        await saveTeacherKey(teacherKey, keys.publicJwk);
+        info = await api.info();
+        route();
+      }),
+      btn('Çıkış', teacherLogout, 'tn-btn tn-ghost'));
+  };
+  if (!st.publicKey) return create();
+  const p = h('input', { id: 'tn-kp', class: 'tn-input', type: 'password', autocomplete: 'current-password' });
+  screen(h('h1', { text: 'Anahtarı açın' }),
+    h('p', { text: 'Öğrenci adlarını görmek için ad şifreleme anahtarınızın parolasını yazın. Anahtar yalnız bu tarayıcıda açılır; çıkış yapınca silinir.' }),
+    h('label', { for: 'tn-kp', text: 'Anahtar parolası' }), p, err,
+    busyBtn('Anahtarı aç', async () => {
+      try { teacherKey = await unwrapPrivateKey(st.wrapped, p.value); }
+      catch (e) { if (e.message === 'WRONG_PASSPHRASE') { err.textContent = 'Parola yanlış.'; return; } throw e; }
+      await saveTeacherKey(teacherKey, st.publicKey);
+      route();
+    }),
+    st.locked ? h('p', { class: 'tn-note', text: 'Parolayı unuttuysanız: kayıtlı öğrencilerin adları bu anahtar olmadan açılamaz.' })
+      : btn('Parolayı unuttum: yeni anahtar oluştur (henüz kayıt yok)', create, 'tn-btn tn-ghost'),
+    btn('Çıkış', teacherLogout, 'tn-btn tn-ghost'));
+}
+
 async function teacher(tab) {
   if (session.read()?.role !== 'teacher') return teacherLogin();
+  try { if (!(await ensureTeacherKey())) return teacherKeyScreen(); }
+  catch (e) { if (e.status === 401) return teacherLogin(); throw e; }
   const tabs = [['kayitlar', 'Kayıtlar'], ['tur', 'Tur yönetimi'], ['canli', 'Canlı masalar'], ['sonuclar', 'Sonuçlar']];
   const body = h('div', { class: 'tn-stack' });
-  screen(h('div', { class: 'tn-row tn-between' }, h('h1', { text: 'Öğretmen' }), btn('Çıkış', async () => { await api.logout(); go(''); }, 'tn-btn tn-ghost tn-small')),
+  screen(h('div', { class: 'tn-row tn-between' }, h('h1', { text: 'Öğretmen' }), btn('Çıkış', teacherLogout, 'tn-btn tn-ghost tn-small')),
     h('nav', { class: 'tn-tabs', 'aria-label': 'Öğretmen bölümleri' }, tabs.map(([id, label]) => h('a', { href: `#ogretmen/${id}`, class: id === tab ? 'on' : '', 'aria-current': id === tab ? 'page' : null, text: label }))),
     body);
   try {
@@ -531,13 +626,13 @@ async function teacher(tab) {
 }
 
 async function teacherEntries(body, filter = '') {
-  const d = await api.teacher.entries();
+  const d = await T.entries();
   const rows = d.entries.filter(e => !filter || e.section === filter);
   const noSlot = d.entries.filter(e => e.active && [1, 2].some(r => !e.availability[r]?.count));
   fill(body, 
     h('div', { class: 'tn-row tn-between' },
       h('p', { text: `${d.entries.filter(e => e.active).length} aktif kayıt` }),
-      btn(d.registrationOpen ? 'Kaydı kapat' : 'Kaydı aç', async () => { await api.teacher.setRegistration(!d.registrationOpen); teacherEntries(body, filter); }, 'tn-btn tn-small', { disabled: d.rulesLocked })),
+      btn(d.registrationOpen ? 'Kaydı kapat' : 'Kaydı aç', async () => { await T.setRegistration(!d.registrationOpen); teacherEntries(body, filter); }, 'tn-btn tn-small', { disabled: d.rulesLocked })),
     h('div', { class: 'tn-chips' }, ['', ...d.sections].map(s => btn(s || 'Tümü', () => teacherEntries(body, s), `tn-chip${filter === s ? ' on' : ''}`, { 'aria-pressed': String(filter === s) }))),
     noSlot.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: `Uygun saat bildirmeyen ya da "Hiçbiri uymuyor" diyen: ${noSlot.length}` }), h('p', { text: noSlot.map(e => `${e.name} (${e.section})`).join(', ') })) : null,
     h('p', { class: 'tn-note', text: 'İlk eşleştirmeden önce kayıtları sınıf listesiyle karşılaştırıp "Doğrulandı" işaretleyin.' }),
@@ -546,9 +641,9 @@ async function teacherEntries(body, filter = '') {
       h('tbody', {}, rows.map(e => h('tr', { class: e.active ? '' : 'tn-off' },
         h('td', { text: e.name }), h('td', { text: e.schoolNo }), h('td', { text: e.section }), h('td', { text: e.nickname }),
         h('td', { text: [1, 2].map(r => (e.availability[r]?.noneFit ? 'yok' : String(e.availability[r]?.count ?? 0))).join(' / ') }),
-        h('td', {}, h('input', { type: 'checkbox', checked: e.verified, 'aria-label': `${e.name} doğrulandı`, onchange: ev => api.teacher.verify(e.id, ev.target.checked) })),
+        h('td', {}, h('input', { type: 'checkbox', checked: e.verified, 'aria-label': `${e.name} doğrulandı`, onchange: ev => T.verify(e.id, ev.target.checked) })),
         h('td', {}, btn(e.resetPending ? 'Sıfırlama açık' : 'Şifre sıfırla', async () => {
-          if (await confirmDialog(`${e.name} için şifre sıfırlama başlatılsın mı? Öğrenciyi okulda tanıdığınızdan emin olun. Açık oturumları kapanır.`, 'Başlat')) { await api.teacher.resetPin(e.id); teacherEntries(body, filter); }
+          if (await confirmDialog(`${e.name} için şifre sıfırlama başlatılsın mı? Öğrenciyi okulda tanıdığınızdan emin olun. Açık oturumları kapanır.`, 'Başlat')) { await T.resetPin(e.id); teacherEntries(body, filter); }
         }, 'tn-btn tn-small tn-ghost'))))))));
 }
 
@@ -562,8 +657,8 @@ function parseSlots(date, times) {
 }
 
 async function teacherRound(body) {
-  const live = await api.teacher.live();
-  const entries = await api.teacher.entries();
+  const live = await T.live();
+  const entries = await T.entries();
   const done = live.status === 'final';
   const nextRound = live.round && live.tables.length ? live.round + (live.tables.every(t => t.summary?.phase === 'finished') ? 1 : 0) : 1;
   const slotDate = h('input', { id: 'tn-sdate', class: 'tn-input', type: 'date' });
@@ -581,13 +676,13 @@ async function teacherRound(body) {
       btn('Saatleri kaydet', async () => {
         try {
           const prev = (entries.slots[slotRound.value] || []).map(s => s.startsAt);
-          await api.teacher.slots(Number(slotRound.value), [...prev, ...parseSlots(slotDate.value, slotTimes.value)]);
+          await T.slots(Number(slotRound.value), [...prev, ...parseSlots(slotDate.value, slotTimes.value)]);
           info = await api.info(); teacherRound(body);
         } catch (e) { showError(err, e); }
       }, 'tn-btn'), err),
     done ? null : h('section', { class: 'tn-card' }, h('h2', { text: `${nextRound}. tur eşleşmesi` }),
       h('p', { class: 'tn-note', text: nextRound <= info.rules.slotRounds ? 'Bu turda yalnız aynı tarih ve saati seçmiş öğrenciler eşleşir.' : 'Bu turda önce puan ve tekrar kuralına göre eşleşir; öğretmenin açtığı ilk saat önerilir.' }),
-      btn('Eşleşme oluştur', async () => { try { showDraft(out, (await api.teacher.draft()).round, body); } catch (e) { showError(err, e); } }, 'tn-btn tn-primary tn-big'),
+      btn('Eşleşme oluştur', async () => { try { showDraft(out, (await T.draft()).round, body); } catch (e) { showError(err, e); } }, 'tn-btn tn-primary tn-big'),
       out));
 }
 
@@ -600,21 +695,21 @@ function showDraft(out, d, body) {
       h('tbody', {}, d.pairs.map(p => h('tr', {},
         h('td', { text: String(p.table) }), h('td', { text: `${p.black.name} (${p.black.section})` }), h('td', { text: `${p.white.name} (${p.white.section})` }),
         h('td', { text: p.slotLabel || 'saat yok' }),
-        h('td', {}, btn('Renkleri değiştir', async () => { await api.teacher.swapColors(d.no, p.table, 'öğretmen değiştirdi'); showDraft(out, (await api.teacher.draft(d.seed)).round, body); }, 'tn-btn tn-small tn-ghost'))))))),
+        h('td', {}, btn('Renkleri değiştir', async () => { await T.swapColors(d.no, p.table, 'öğretmen değiştirdi'); showDraft(out, (await T.draft(d.seed)).round, body); }, 'tn-btn tn-small tn-ghost'))))))),
     d.bye ? h('p', { text: `Bay: ${d.bye.name} (${d.bye.section}) · 1 puan, rakip ve renk yok.` }) : null,
     d.unpaired.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: 'Eşleşemeyenler (bay ya da mağlubiyet sayılmaz)' }),
       h('p', { text: d.unpaired.map(u => `${u.name} (${u.section})`).join(', ') }),
       h('p', { class: 'tn-note', text: d.reasons.map(r => ({ NO_COMMON_SLOT: 'Ortak saat yok: ek saat açın ya da öğrenciden yeni saat isteyin.', NO_NEW_OPPONENT: 'Yeni rakip kalmadı.', NO_COMPLETE_MATCHING: 'Tam eşleşme bulunamadı.', REPEATED_BYE: 'Bay ikinci kez veriliyor.' }[r.code] || r.code)).join(' ') })) : null,
     err,
     btn(`${d.no}. turu yayınla`, async () => {
-      try { await api.teacher.publish(d.no, d.draftVersion); go('ogretmen/canli'); } catch (e) { showError(err, e); }
+      try { await T.publish(d.no, d.draftVersion); go('ogretmen/canli'); } catch (e) { showError(err, e); }
     }, 'tn-btn tn-primary tn-big'));
 }
 
 async function teacherLive(body) {
   const paint = async () => {
-    const d = await api.teacher.live();
-    const reports = await api.teacher.reports();
+    const d = await T.live();
+    const reports = await T.reports();
     const c = d.counts;
     fill(body, 
       h('p', { class: 'tn-counts', text: `${d.round || '—'}. tur · bekleyen ${c.waiting} · oynanan ${c.playing} · sayımda ${c.counting} · hakem ${c.referee} · biten ${c.finished}` }),
@@ -632,8 +727,8 @@ async function teacherLive(body) {
         const unfinished = d.tables.filter(t => t.summary?.phase !== 'finished');
         if (unfinished.length) {
           if (!await confirmDialog(`Kesinleşmeyen masalar: ${unfinished.map(t => `Masa ${t.table}`).join(', ')}. Yine de kapatılsın mı? Bu masalar puan almaz.`, 'Kapat')) return;
-          await api.teacher.close(d.round, true, 'Öğretmen kesinleşmeyen masalarla kapattı');
-        } else await api.teacher.close(d.round, false, '');
+          await T.close(d.round, true, 'Öğretmen kesinleşmeyen masalarla kapattı');
+        } else await T.close(d.round, false, '');
         paint();
       }, 'tn-btn') : null);
   };
@@ -678,9 +773,9 @@ function teacherMatchActions(v, cmd, matchId, rs) {
 }
 
 async function teacherResults(body) {
-  const d = await api.teacher.standings();
+  const d = await T.standings();
   const csvBtn = btn('CSV indir', async () => {
-    const text = await api.teacher.csv();
+    const text = await T.csv();
     const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: 'turnuva-siralama.csv' });
     document.body.append(a); a.click(); a.remove();
   }, 'tn-btn');

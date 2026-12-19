@@ -13,13 +13,22 @@ import { maxWeightMatching } from '../core/tournament/matching.js';
 import { pairRound, buildHistory, checkFeasibility, seededRandom } from '../core/tournament/pairing.js';
 import { computeStandings, standingsCsv } from '../core/tournament/standings.js';
 import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, previewCorrection, applyCorrection } from '../core/tournament/rounds.js';
-import { validateRegistration, createRegistry, registerEntry, assignNickname, rulesSummary } from '../core/tournament/registration.js';
+import { validateRegistration, validateIdentity, createRegistry, registerEntry, assignNickname, rulesSummary } from '../core/tournament/registration.js';
+import { seal, open, isSealed, isPublicJwk, isWrappedKey, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText } from '../core/tournament/seal.js';
 import { createChat, sendChat, chatHistory, muteChat, reportChat, systemMessage, clearChatOnFinish, disableChat } from '../core/tournament/chat.js';
 
 let passed = 0, failed = 0;
+const pending = [];
 function test(name, fn) {
-  try { fn(); console.log('  ✓', name); passed++; } catch (e) { console.error('  ✗', name, '-', e.message); failed++; }
+  const ok = () => { console.log('  ✓', name); passed++; };
+  const bad = e => { console.error('  ✗', name, '-', e.message); failed++; };
+  try {
+    const r = fn();
+    if (r && typeof r.then === 'function') pending.push(r.then(ok, bad)); else ok();
+  } catch (e) { bad(e); }
 }
+const TEACHER_KEYS = await generateTeacherKeys();
+const sealed = text => seal(text, TEACHER_KEYS.publicJwk);
 
 const config = createTournamentConfig({ id: 'pilot' });
 const MIN = 60 * 1000;
@@ -74,29 +83,79 @@ test('9×9 dışı tahta ayarda ve maçta reddedilir', () => {
   assert.throws(() => createTournamentConfig({ id: 'x', rules: { boardSize: 13 } }), /BOARD_SIZE_FIXED_9/);
   assert.throws(() => createMatch({ id: 'm', blackId: 'a', whiteId: 'b', scheduledAt: 0, rules: { ...config.rules, boardSize: 19 } }), /BOARD_SIZE_FIXED_9/);
 });
-test('liste dışı şube kayıtta reddedilir', () => {
-  const r = validateRegistration({ name: 'Ada Kaya', schoolNo: '0457', section: '9-Z', pin: '1234', pinRepeat: '1234' }, config);
+const regInput = async (extra = {}) => ({ name: await sealed('Ada Kaya'), schoolNo: '0457', schoolNoSealed: await sealed('0457'), section: '5-A', pin: '1234', pinRepeat: '1234', ...extra });
+test('tarayıcıda: ad ve soyad gerekir, okul numarası metin olarak kalır (baştaki sıfır)', () => {
+  assert.deepEqual(validateIdentity({ name: 'Ada', schoolNo: '0457' }).errors, ['NAME_REQUIRED']);
+  assert.deepEqual(validateIdentity({ name: '  Ada   Kaya ', schoolNo: '0457' }).value, { name: 'Ada Kaya', schoolNo: '0457' });
+  assert.deepEqual(validateIdentity({ name: 'Ada Kaya', schoolNo: '45a' }).errors, ['SCHOOL_NO_INVALID']);
+});
+test('sunucuda: düz ad ve düz okul numarası kabul edilmez, yalnız şifreli jeton', async () => {
+  const plain = validateRegistration(await regInput({ name: 'Ada Kaya', schoolNoSealed: '0457' }), config);
+  assert.deepEqual(plain.errors, ['NAME_REQUIRED', 'SCHOOL_NO_INVALID']);
+  const ok = validateRegistration(await regInput({ pin: '0007', pinRepeat: '0007' }), config);
+  assert.ok(ok.ok);
+  assert.ok(isSealed(ok.value.name) && isSealed(ok.value.schoolNoSealed));
+  assert.equal(ok.value.schoolNo, '0457');
+  assert.equal(ok.value.pin, '0007');
+});
+test('liste dışı şube kayıtta reddedilir', async () => {
+  const r = validateRegistration(await regInput({ section: '9-Z' }), config);
   assert.equal(r.ok, false);
   assert.ok(r.errors.includes('SECTION_INVALID'));
 });
-test('okul numarası metin olarak saklanır, baştaki sıfır korunur', () => {
-  const r = validateRegistration({ name: 'Ada Kaya', schoolNo: '0457', section: '5-A', pin: '0007', pinRepeat: '0007' }, config);
-  assert.equal(r.value.schoolNo, '0457');
-  assert.equal(r.value.pin, '0007');
-});
-test('şifreler farklıysa açık mesaj', () => {
-  const r = validateRegistration({ name: 'Ada Kaya', schoolNo: '1', section: '5-A', pin: '1234', pinRepeat: '1243' }, config);
+test('şifreler farklıysa açık mesaj', async () => {
+  const r = validateRegistration(await regInput({ pinRepeat: '1243' }), config);
   assert.deepEqual(r.errors, ['PIN_MISMATCH']);
 });
-test('aynı numarayla iki kayıt: tek kart, ikinci başvuru mevcut kaydı değiştirmez', () => {
+test('aynı numara (aynı arama özeti) ile iki kayıt: tek kart, ikinci başvuru mevcut kaydı değiştirmez', () => {
   const reg = createRegistry();
-  const v = { name: 'Ada Kaya', schoolNo: '0457', section: '5-A' };
+  const v = { name: 'agt1-ad-a', schoolNo: 'agt1-no-a', lookupKey: 'ozet-0457', section: '5-A' };
   const a = registerEntry(reg, v, { id: 'e1', nickname: 'Kızıl Kartal', now: 1 });
-  const b = registerEntry(reg, { ...v, name: 'Başka Biri', section: '8-A' }, { id: 'e2', nickname: 'Mavi Turna', now: 2 });
+  const b = registerEntry(reg, { ...v, name: 'agt1-ad-b', schoolNo: 'agt1-no-b', section: '8-A' }, { id: 'e2', nickname: 'Mavi Turna', now: 2 });
   assert.ok(a.ok);
   assert.deepEqual(b, { ok: false, reason: 'ALREADY_REGISTERED' });
   assert.equal(reg.byId.size, 1);
-  assert.equal(reg.bySchoolNo.get('0457').name, 'Ada Kaya');
+  assert.equal(reg.bySchoolNo.get('ozet-0457').name, 'agt1-ad-a');
+});
+
+/* ── Ad şifreleme ── */
+console.log('\nAd şifreleme');
+test('jeton yalnız öğretmenin gizli anahtarıyla açılır; Türkçe harfler korunur', async () => {
+  const t = await sealed('Çağrı Şükrü Öztürk');
+  assert.ok(isSealed(t));
+  assert.ok(!t.includes('Çağrı') && !t.includes('ztürk'));
+  assert.equal(await open(t, TEACHER_KEYS.privateKey), 'Çağrı Şükrü Öztürk');
+  const other = await generateTeacherKeys();
+  await assert.rejects(open(t, other.privateKey), /CANNOT_OPEN/);
+});
+test('aynı ad her seferinde farklı jeton verir (eşleştirilemez)', async () => {
+  assert.notEqual(await sealed('Ada Kaya'), await sealed('Ada Kaya'));
+});
+test('değiştirilmiş jeton açılmaz', async () => {
+  const t = await sealed('Ada Kaya');
+  const last = t.at(-2) === 'A' ? 'B' : 'A';
+  await assert.rejects(open(t.slice(0, -2) + last + t.at(-1), TEACHER_KEYS.privateKey), /CANNOT_OPEN/);
+});
+test('gizli anahtar parolayla sarılır; yanlış parola açmaz, kısa parola reddedilir', async () => {
+  const w = await wrapPrivateKey(TEACHER_KEYS.privateKey, 'uzun bir öğretmen parolası', 100_000);
+  assert.ok(isWrappedKey(w));
+  const k = await unwrapPrivateKey(w, 'uzun bir öğretmen parolası');
+  assert.equal(await open(await sealed('Ada Kaya'), k), 'Ada Kaya');
+  await assert.rejects(unwrapPrivateKey(w, 'yanlış bir parola 123'), /WRONG_PASSPHRASE/);
+  await assert.rejects(wrapPrivateKey(TEACHER_KEYS.privateKey, 'kısa'), /PASSPHRASE_TOO_SHORT/);
+});
+test('açık anahtar denetimi gizli parçayı (d) ve bozuk biçimi reddeder', () => {
+  assert.ok(isPublicJwk(TEACHER_KEYS.publicJwk));
+  assert.ok(!isPublicJwk({ ...TEACHER_KEYS.publicJwk, d: 'x' }));
+  assert.ok(!isPublicJwk({ ...TEACHER_KEYS.publicJwk, crv: 'P-384' }));
+});
+test('öğretmen yanıtındaki ve CSV metnindeki jetonlar çözülür, çözülemeyen ham kalmaz', async () => {
+  const a = await sealed('Ada Kaya'), n = await sealed('0457');
+  const foreign = await seal('Yabancı', (await generateTeacherKeys()).publicJwk);
+  const out = await revealDeep({ entries: [{ name: a, schoolNo: n, section: '5-A', points: 2 }], note: `Eşleşemeyen: ${a}, ${foreign}` }, TEACHER_KEYS.privateKey);
+  assert.deepEqual(out.entries[0], { name: 'Ada Kaya', schoolNo: '0457', section: '5-A', points: 2 });
+  assert.equal(out.note, 'Eşleşemeyen: Ada Kaya, (çözülemedi)');
+  assert.equal(await revealText(`"1","${a}","5-A"`, TEACHER_KEYS.privateKey), '"1","Ada Kaya","5-A"');
 });
 test('takma adlar benzersiz', () => {
   const used = new Set();
@@ -603,5 +662,6 @@ test('CSV şifre ve okul numarası içermez', () => {
   assert.ok(!/numara|şifre|pin/i.test(csv));
 });
 
+await Promise.all(pending);
 console.log(`\nToplam: ${passed + failed}  ✓ ${passed}  ✗ ${failed}`);
 if (failed) process.exit(1);

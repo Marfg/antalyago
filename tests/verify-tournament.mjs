@@ -10,11 +10,13 @@
  * Önce: `cd server && npm install && npm run secrets` (bir kez).
  *
  * Akış (telefon boyutu 375×812):
- *   kayıt sihirbazı (şifre uyuşmazlığı dahil) → öğretmen parola + TOTP girişi →
- *   eşleşme ve yayın → rakibin tekrar girişi → saat randevuda kendiliğinden
+ *   öğretmen parola + TOTP girişi ve ad şifreleme anahtarı → kayıt sihirbazı
+ *   (şifre uyuşmazlığı dahil; ad şifreli gider) → öğretmen adları kendi
+ *   tarayıcısında çözer → eşleşme ve yayın → rakibin tekrar girişi → saat randevuda kendiliğinden
  *   başlar → hamleler iki ekrana da düşer → hazır sohbet ve okunmamış rozeti →
  *   girişsiz izleyici ad görmez → öğretmen gerçek adı görür → iki pas, sayım,
- *   iki onay → sonuç karta düşer. Hiçbir sayfada konsol hatası olmamalı.
+ *   iki onay → sonuç karta düşer → öğretmen yeniden girip anahtarı parolayla
+ *   açar. Hiçbir sayfada konsol hatası olmamalı.
  */
 import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
@@ -62,6 +64,7 @@ const vars = Object.fromEntries(fs.readFileSync(varsFile, 'utf8').split(/\r?\n/)
   .map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
 globalThis.crypto ??= (await import('node:crypto')).webcrypto;
 const { totpAt } = await import('../server/src/crypto.js');
+const { seal } = await import('../core/tournament/seal.js');
 
 const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agt-tarayici-'));
 const wranglerBin = path.join(SERVER, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
@@ -134,6 +137,9 @@ async function open(label, { viewport = PHONE, hash = '' } = {}) {
   await page.goto(`${PAGE}${hash ? `#${hash}` : ''}`, { waitUntil: 'domcontentloaded' });
   return { ctx, page };
 }
+/** TOURNAMENT_SHOTS=<klasör> verilirse ara ekranlar görsel kontrol için kaydedilir. */
+const SHOTS = process.env.TOURNAMENT_SHOTS;
+const shot = async (page, label) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: path.join(SHOTS, `${label}.png`), fullPage: true }); } };
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const stones = (page, cls) => page.locator(`.tn-boardhost:not(.tn-small-board) g.tb-stone.${cls}`);
 const point = (page, coord) => page.locator(`rect.tb-hit[aria-label="${coord}"]`);
@@ -147,7 +153,8 @@ const OTHERS = [
   { name: 'Zeynep Tunç', schoolNo: '0103', section: '7-A', pin: '9753' },
 ];
 const ALL = [CAN, ...OTHERS];
-const START_IN_MS = 40_000;
+const START_IN_MS = 50_000;
+const KEY_PASSPHRASE = 'deneme anahtar parolası 2027';
 
 console.log(`\nTurnuva sayfası · tarayıcı · ${API}`);
 
@@ -157,6 +164,29 @@ const startsAt = Date.now() + START_IN_MS;
 await call('POST', '/api/teacher/slots', { token: teacherToken, body: { round: 1, startsAt: [startsAt] } });
 await call('POST', '/api/teacher/slots', { token: teacherToken, body: { round: 2, startsAt: [startsAt + 3 * 3600_000] } });
 
+const teacher = await open('Öğretmen', { viewport: { width: 1280, height: 900 }, hash: 'ogretmen' });
+
+await test('öğretmen ilk girişte ad şifreleme anahtarını oluşturur; kayıt ancak o zaman açılır', async () => {
+  assert((await call('GET', '/api/info')).registrationOpen === false, 'anahtar yokken kayıt kapalı olmalı');
+  const { page } = teacher;
+  await page.locator('#tn-tpw').fill(vars.TEACHER_DEV_PASSWORD);
+  await page.locator('#tn-tcode').fill(await totpAt(vars.TEACHER_TOTP_SECRET, loginCounter + 1));   // kod tekrarı reddedilir: bir sonraki adım
+  await button(page, 'Gir').click();
+  await page.getByRole('heading', { name: 'Ad şifreleme anahtarı' }).waitFor();
+  await shot(page, '1-anahtar-olustur');
+  await page.locator('#tn-kp1').fill(KEY_PASSPHRASE);
+  await page.locator('#tn-kp2').fill(KEY_PASSPHRASE + 'x');
+  await button(page, 'Anahtarı oluştur').click();
+  await page.getByText('Parolalar aynı değil.').waitFor();
+  await page.locator('#tn-kp2').fill(KEY_PASSPHRASE);
+  await button(page, 'Anahtarı oluştur').click();
+  await page.getByRole('heading', { name: 'Öğretmen', exact: true }).waitFor({ timeout: 20_000 });
+  const info = await call('GET', '/api/info');
+  assert(info.registrationOpen === true && info.teacherKey?.kty === 'EC', 'anahtardan sonra kayıt açık olmalı');
+  const key = await call('GET', '/api/teacher/key', { token: teacherToken });
+  assert(key.wrapped && !JSON.stringify(key).includes('"d"'), 'sunucuda yalnız sarılmış gizli anahtar olmalı');
+});
+
 const can = await open('Can');
 
 await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı uyarılır; kart açılır', async () => {
@@ -164,6 +194,7 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
   await button(page, 'Turnuvaya katıl').click();
   await page.locator('#tn-name').fill(CAN.name);
   await page.locator('#tn-no').fill(CAN.schoolNo);
+  await shot(page, '2-kayit-1');
   await button(page, CAN.section).click();
   await button(page, 'Devam').click();
   await page.getByRole('heading', { name: 'Ne zaman oynayabilirsin?' }).waitFor();
@@ -182,45 +213,69 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
 });
 
 const info = await call('GET', '/api/info');
-for (const s of OTHERS) {
-  await call('POST', '/api/register', { body: { ...s, pinRepeat: s.pin, availability: { 1: { slots: [info.slots[1][0].id] }, 2: { slots: [info.slots[2][0].id] } } } });
+for (const st of OTHERS) {
+  await call('POST', '/api/register', { body: {
+    name: await seal(st.name, info.teacherKey), schoolNo: st.schoolNo, schoolNoSealed: await seal(st.schoolNo, info.teacherKey),
+    section: st.section, pin: st.pin, pinRepeat: st.pin,
+    availability: { 1: { slots: [info.slots[1][0].id] }, 2: { slots: [info.slots[2][0].id] } },
+  } });
 }
 
-const teacher = await open('Öğretmen', { viewport: { width: 1280, height: 900 }, hash: 'ogretmen' });
-
-await test('öğretmen: parola + doğrulama koduyla girer, eşleşmeyi oluşturup yayınlar', async () => {
+await test('öğretmen kayıt listesinde adları ve numaraları kendi tarayıcısında çözülmüş görür; sunucu yanıtı şifreli', async () => {
   const { page } = teacher;
-  await page.locator('#tn-tpw').fill(vars.TEACHER_DEV_PASSWORD);
-  await page.locator('#tn-tcode').fill(await totpAt(vars.TEACHER_TOTP_SECRET, loginCounter + 1));   // kod tekrarı reddedilir: bir sonraki adım
-  await button(page, 'Gir').click();
-  await page.getByRole('heading', { name: 'Öğretmen', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Kayıtlar' }).click();
+  for (const st of ALL) {
+    const row = page.locator('table.tn-table tbody tr', { hasText: st.name });
+    await row.waitFor();
+    assert(await row.getByRole('cell', { name: st.schoolNo, exact: true }).count() === 1, `${st.name}: numara çözülmedi`);
+  }
+  assert(!(await page.locator('body').innerText()).includes('agt1.'), 'ekranda ham jeton olmamalı');
+  await shot(page, '3-kayitlar');
+  const raw = JSON.stringify(await call('GET', '/api/teacher/entries', { token: teacherToken }));
+  for (const st of ALL) assert(!raw.includes(st.name) && !raw.includes(`"${st.schoolNo}"`), `sunucu yanıtında düz veri: ${st.name}`);
+});
+
+await test('öğretmen eşleşmeyi gerçek adlarla görür ve yayınlar', async () => {
+  const { page } = teacher;
   await page.getByRole('link', { name: 'Tur yönetimi' }).click();
   await button(page, 'Eşleşme oluştur').click();
   await page.locator('table.tn-table tbody tr').nth(1).waitFor();
   assert(await page.locator('table.tn-table tbody tr').count() === 2, 'iki masa beklenirdi');
+  await page.locator('table.tn-table', { hasText: `${CAN.name} (${CAN.section})` }).waitFor();
   await button(page, '1. turu yayınla').click();
   await page.getByText(/1\. tur · bekleyen/).waitFor();
   assert(await page.locator('a.tn-tablecard').count() === 2, 'canlı listede iki masa olmalı');
+  await page.locator('a.tn-tablecard', { hasText: CAN.name }).waitFor();
 });
 
 let table, canColor, rival, rivalPlayer;
 await test('rakip "Kartıma gir" ile döner; kart masa, renk ve rakibin takma adını gösterir', async () => {
-  const live = await call('GET', '/api/teacher/live', { token: teacherToken });
-  table = live.tables.find(t => t.black === CAN.name || t.white === CAN.name);
-  assert(table, 'Can için masa yok');
-  canColor = table.black === CAN.name ? 'black' : 'white';
-  const rivalName = canColor === 'black' ? table.white : table.black;
-  rivalPlayer = OTHERS.find(s => s.name === rivalName);
+  // Kimin kiminle eşleştiğini öğrencilerin kendi kartlarından çıkar (sunucu adları bilmez).
+  const cards = new Map();
+  for (const st of ALL) {
+    const { token } = await call('POST', '/api/login', { body: { schoolNo: st.schoolNo, pin: st.pin } });
+    cards.set(st, await call('GET', '/api/me', { token }));
+  }
+  const canCard = cards.get(CAN);
+  assert(canCard.next, 'Can için masa yok');
+  canColor = canCard.next.color;
+  rivalPlayer = OTHERS.find(st => cards.get(st).next?.matchId === canCard.next.matchId);
+  const rivalCard = cards.get(rivalPlayer);
+  const [bl, wh] = canColor === 'black' ? [[CAN, canCard], [rivalPlayer, rivalCard]] : [[rivalPlayer, rivalCard], [CAN, canCard]];
+  table = { table: canCard.next.table, black: bl[0].name, white: wh[0].name, blackNick: bl[1].nickname, whiteNick: wh[1].nickname };
   rival = await open('Rakip');
   const { page } = rival;
   await button(page, 'Kartıma gir').click();
   await page.locator('#tn-lno').fill(rivalPlayer.schoolNo);
   await page.locator('#tn-lpin').fill(rivalPlayer.pin);
   await button(page, 'Gir').click();
-  await page.getByRole('heading', { name: rivalPlayer.name }).waitFor();
+  // Başka cihazdan girişte ad bilinmez: kart takma adı gösterir.
+  await page.getByRole('heading', { name: rivalCard.nickname }).waitFor();
+  assert(!(await page.locator('body').innerText()).includes(rivalPlayer.name), 'sunucu öğrenciye adını döndürmemeli');
   await page.getByText(`${canColor === 'black' ? 'Beyaz' : 'Siyah'} oynuyorsun`).waitFor();
   await page.getByText(`Masa ${table.table}`).first().waitFor();
   await can.page.reload();
+  await can.page.getByRole('heading', { name: CAN.name }).waitFor();
   await can.page.getByText(`${canColor === 'black' ? 'Siyah' : 'Beyaz'} oynuyorsun`).waitFor();
   await can.page.getByText(`Rakibin: ${canColor === 'black' ? table.whiteNick : table.blackNick}`).waitFor();
 });
@@ -291,6 +346,31 @@ await test('iki pas → sayım; iki taraf onaylayınca sonuç karta ve öğretme
   await button(can.page, 'Kartıma dön').click();
   await can.page.getByText(/1\. tur: (Siyah|Beyaz), rakip .+ — (kazandın|kaybettin) \(sayımla\)/).waitFor();
   assert(await can.page.locator('.tn-chat').count() === 0, 'kartta sohbet kalmamalı');
+});
+
+await test('öğretmen çıkıp yeniden girince anahtarı parolayla açar; yanlış parola açmaz', async () => {
+  const { page } = teacher;
+  await page.getByRole('link', { name: 'Canlı masalara dön' }).or(page.getByRole('button', { name: 'Canlı masalara dön' })).click();
+  await button(page, 'Çıkış').click();
+  await button(page, 'Oyunları izle').waitFor();
+  assert(await page.evaluate(() => new Promise(r => { const q = indexedDB.open('antalyago-turnuva', 1); q.onsuccess = () => { const tx = q.result.transaction('anahtar', 'readonly'); const g = tx.objectStore('anahtar').get('ogretmen'); g.onsuccess = () => r(g.result === undefined); }; q.onerror = () => r(true); })), 'çıkışta anahtar silinmeli');
+  await page.goto(`${PAGE}#ogretmen`);
+  let counter = Math.floor(Date.now() / 30000) + 1;
+  if (counter <= loginCounter + 1) { await sleep(30_000); counter = Math.floor(Date.now() / 30000) + 1; }
+  await page.locator('#tn-tpw').fill(vars.TEACHER_DEV_PASSWORD);
+  await page.locator('#tn-tcode').fill(await totpAt(vars.TEACHER_TOTP_SECRET, counter));
+  await button(page, 'Gir').click();
+  await page.getByRole('heading', { name: 'Anahtarı açın' }).waitFor();
+  await shot(page, '4-anahtar-ac');
+  assert(await page.getByRole('button', { name: /yeni anahtar oluştur/ }).count() === 0, 'kayıt varken yeni anahtar önerilmemeli');
+  await page.locator('#tn-kp').fill('yanlış parola deneme');
+  await button(page, 'Anahtarı aç').click();
+  await page.getByText('Parola yanlış.').waitFor({ timeout: 20_000 });
+  await page.locator('#tn-kp').fill(KEY_PASSPHRASE);
+  await button(page, 'Anahtarı aç').click();
+  await page.getByRole('heading', { name: 'Öğretmen', exact: true }).waitFor({ timeout: 20_000 });
+  await page.getByRole('link', { name: 'Kayıtlar' }).click();
+  await page.locator('table.tn-table tbody tr', { hasText: CAN.name }).waitFor();
 });
 
 await test('hiçbir sayfada konsol ya da sayfa hatası yok', async () => {

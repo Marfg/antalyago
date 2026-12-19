@@ -3,11 +3,17 @@
  *
  * Kayıt doğrulama ve okul numarası benzersizliği. Şifre burada yalnız biçim
  * olarak denetlenir; özetleme ve saklama sunucunundur (server/), şifre hiçbir
- * kayıtta düz metin durmaz. Sunucudaki turnuva nesnesi tek iş parçacıklı
+ * kayıtta düz metin durmaz.
+ *
+ * Ad ve okul numarası öğrencinin tarayıcısında öğretmen anahtarıyla
+ * şifrelenir (`seal.js`): `validateIdentity` tarayıcıda düz metni,
+ * `validateRegistration` sunucuda şifreli jetonları denetler. Sunucu okul
+ * numarasını yalnız sırlı bir özet (`lookupKey`) olarak arar. Sunucudaki turnuva nesnesi tek iş parçacıklı
  * olduğu için `registerEntry` orada atomiktir: aynı numarayla eşzamanlı iki
  * başvurudan yalnız biri kart oluşturur, ikincisi mevcut kaydı değiştirmez.
  */
 import { isValidSection } from './config.js';
+import { isSealed } from './seal.js';
 import { seededRandom } from './pairing.js';
 
 export const MESSAGES = Object.freeze({
@@ -19,19 +25,33 @@ export const MESSAGES = Object.freeze({
   ALREADY_REGISTERED: 'Bu bilgilerle kayıt oluşturulamadı. Turnuva öğretmenine danış.',
 });
 
-/** Formdan gelen alanları denetler ve normalleştirir. */
-export function validateRegistration(input, config) {
+/** Tarayıcıda, şifrelemeden önce: ad ve okul numarasının düz metin denetimi. */
+export function validateIdentity(input) {
   const errors = [];
   const name = String(input?.name ?? '').replace(/\s+/g, ' ').trim();
   if (name.length < 3 || name.length > 60 || !/\p{L}.*\s.*\p{L}/u.test(name)) errors.push('NAME_REQUIRED');
   const schoolNo = String(input?.schoolNo ?? '').trim();          // metin: baştaki sıfır korunur
   if (!/^\d{1,8}$/.test(schoolNo)) errors.push('SCHOOL_NO_INVALID');
+  return errors.length ? { ok: false, errors } : { ok: true, value: { name, schoolNo } };
+}
+
+/**
+ * Sunucuda: `name` ve `schoolNoSealed` şifreli jeton olmalı. Düz okul numarası
+ * (`schoolNo`) yalnız arama özeti için gelir, saklanmaz.
+ */
+export function validateRegistration(input, config) {
+  const errors = [];
+  const name = String(input?.name ?? '');
+  if (!isSealed(name)) errors.push('NAME_REQUIRED');
+  const schoolNo = String(input?.schoolNo ?? '').trim();
+  const schoolNoSealed = String(input?.schoolNoSealed ?? '');
+  if (!/^\d{1,8}$/.test(schoolNo) || !isSealed(schoolNoSealed)) errors.push('SCHOOL_NO_INVALID');
   const section = String(input?.section ?? '');
   if (!isValidSection(config, section)) errors.push('SECTION_INVALID');
   const pin = String(input?.pin ?? '');
   if (!/^\d{4}$/.test(pin)) errors.push('PIN_INVALID');
   else if (input?.pinRepeat !== undefined && String(input.pinRepeat) !== pin) errors.push('PIN_MISMATCH');
-  return errors.length ? { ok: false, errors } : { ok: true, value: { name, schoolNo, section, pin } };
+  return errors.length ? { ok: false, errors } : { ok: true, value: { name, schoolNo, schoolNoSealed, section, pin } };
 }
 
 export function createRegistry() {
@@ -41,14 +61,16 @@ export function createRegistry() {
 /**
  * Kaydı ekler. Numara zaten varsa hiçbir şey değişmez ve hata, hesabın var
  * olup olmadığını söylemeyen genel bir metindir.
- * @param {{name, schoolNo, section}} value  validateRegistration çıktısı (pin hariç)
+ * @param {{name, schoolNo, section, lookupKey?}} value  saklanacak ad ve numara
+ *   (sunucuda şifreli jetonlar) ve benzersizlik anahtarı (varsayılan: schoolNo)
  */
 export function registerEntry(registry, value, { id, nickname, now }) {
-  if (registry.bySchoolNo.has(value.schoolNo)) return { ok: false, reason: 'ALREADY_REGISTERED' };
+  const lookupKey = value.lookupKey ?? value.schoolNo;
+  if (registry.bySchoolNo.has(lookupKey)) return { ok: false, reason: 'ALREADY_REGISTERED' };
   if (registry.byId.has(id)) throw new Error('DUPLICATE_ID');
   if (registry.nicknames.has(nickname)) throw new Error('DUPLICATE_NICKNAME');
-  const entry = { id, name: value.name, schoolNo: value.schoolNo, section: value.section, nickname, createdAt: now, verified: false, active: true };
-  registry.bySchoolNo.set(entry.schoolNo, entry);
+  const entry = { id, name: value.name, schoolNo: value.schoolNo, lookupKey, section: value.section, nickname, createdAt: now, verified: false, active: true };
+  registry.bySchoolNo.set(lookupKey, entry);
   registry.byId.set(id, entry);
   registry.nicknames.add(nickname);
   return { ok: true, entry };

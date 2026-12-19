@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { totpAt } from '../src/crypto.js';
+import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, isSealed } from '../../core/tournament/seal.js';
 
 const API = process.env.API || 'http://127.0.0.1:8787';
 const ORIGIN = 'http://localhost:3000';
@@ -67,6 +68,13 @@ const students = Array.from({ length: 16 }, (_, i) => ({
 
 let teacher;
 const tokens = new Map();
+const KEY_PASSPHRASE = 'yerel deneme anahtar parolası';
+let teacherPublic, teacherPrivate;
+/** Öğrencinin tarayıcısının yaptığı gibi: ad ve numara öğretmen anahtarıyla şifrelenir. */
+const regBody = async (s, extra = {}) => ({
+  name: await seal(s.name, teacherPublic), schoolNo: s.schoolNo, schoolNoSealed: await seal(s.schoolNo, teacherPublic),
+  section: s.section, pin: s.pin, pinRepeat: s.pin, ...extra,
+});
 
 console.log(`\nUçtan uca deneme · ${API}`);
 
@@ -92,6 +100,22 @@ await step('öğretmen: yanlış TOTP reddedilir, parola + TOTP ile giriş', asy
   teacher = ok.data.token;
 });
 
+await step('ad anahtarı yokken kayıt kapalı; öğretmen anahtarı oluşturur, sunucu yalnız açık ve sarılmış anahtarı alır', async () => {
+  assert.equal((await get('/api/info')).data.registrationOpen, false);
+  assert.equal((await get('/api/info')).data.teacherKey, null);
+  const keys = await generateTeacherKeys();
+  const wrapped = await wrapPrivateKey(keys.privateKey, KEY_PASSPHRASE, 100_000);
+  const withSecret = await post('/api/teacher/key', { publicKey: { ...keys.publicJwk, d: 'gizli' }, wrapped }, { token: teacher });
+  assert.equal(withSecret.status, 400, 'gizli parça içeren anahtar reddedilmeli');
+  assert.equal((await post('/api/teacher/key', { publicKey: keys.publicJwk, wrapped }, { token: teacher })).status, 200);
+  const st = (await get('/api/teacher/key', { token: teacher })).data;
+  assert.deepEqual(st.publicKey, keys.publicJwk);
+  teacherPrivate = await unwrapPrivateKey(st.wrapped, KEY_PASSPHRASE);   // başka cihazdan açılış
+  teacherPublic = (await get('/api/info')).data.teacherKey;
+  assert.deepEqual(teacherPublic, keys.publicJwk);
+  assert.equal((await get('/api/teacher/key')).status, 401);
+});
+
 let slotR1, slotR2;
 await step('öğretmen ilk iki tur için tarihli saat açar', async () => {
   const start = Date.now() + 4000;
@@ -104,35 +128,37 @@ await step('öğretmen ilk iki tur için tarihli saat açar', async () => {
 });
 
 await step('liste dışı şube sunucuda reddedilir', async () => {
-  const r = await post('/api/register', { name: 'Deneme Dışarıda', schoolNo: '9999', section: '9-Z', pin: '1234', pinRepeat: '1234' });
+  const r = await post('/api/register', await regBody({ name: 'Deneme Dışarıda', schoolNo: '9999', section: '9-Z', pin: '1234' }));
   assert.equal(r.status, 400);
-  assert.ok(r.data.errors.includes('SECTION_INVALID'));
+  assert.deepEqual(r.data.errors, ['SECTION_INVALID']);
+  const plain = await post('/api/register', { name: 'Deneme Düz', schoolNo: '9998', schoolNoSealed: '9998', section: '5-A', pin: '1234', pinRepeat: '1234' });
+  assert.equal(plain.status, 400, 'şifrelenmemiş ad ve numara reddedilmeli');
+  assert.deepEqual(plain.data.errors, ['NAME_REQUIRED', 'SCHOOL_NO_INVALID']);
 });
 
 await step('16 kurgusal öğrenci kaydolur; kart hemen açılır, şifre hiçbir yanıtta yok', async () => {
   for (const s of students) {
-    const r = await post('/api/register', { ...s, pinRepeat: s.pin, availability: { 1: { slots: [slotR1] }, 2: { slots: [slotR2] } } });
+    const r = await post('/api/register', await regBody(s, { availability: { 1: { slots: [slotR1] }, 2: { slots: [slotR2] } } }));
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.ok(!JSON.stringify(r.data).includes(`"${s.pin}"`));
     assert.equal(r.data.card.section, s.section);
     assert.match(r.data.card.nickname, /^\S+ \S+/);
+    assert.equal(r.data.card.name, undefined, 'kart sunucudan ad döndürmemeli');
     tokens.set(s.schoolNo, r.data.token);
   }
 });
 
 await step('aynı numarayla eşzamanlı iki kayıt: tek kart, ikinci şifre geçersiz', async () => {
   const base = { name: 'Deneme Eşzamanlı', schoolNo: '0777', section: '6-A' };
-  const [a, b] = await Promise.all([
-    post('/api/register', { ...base, pin: '1111', pinRepeat: '1111' }),
-    post('/api/register', { ...base, pin: '2222', pinRepeat: '2222' }),
-  ]);
+  const [ba, bb] = await Promise.all([regBody({ ...base, pin: '1111' }), regBody({ ...base, pin: '2222' })]);
+  const [a, b] = await Promise.all([post('/api/register', ba), post('/api/register', bb)]);
   assert.deepEqual([a.status, b.status].sort(), [200, 409]);
   const winnerPin = a.status === 200 ? '1111' : '2222';
   const loserPin = winnerPin === '1111' ? '2222' : '1111';
   assert.equal((await post('/api/login', { schoolNo: '0777', pin: winnerPin })).status, 200);
   assert.equal((await post('/api/login', { schoolNo: '0777', pin: loserPin })).status, 401);
   // Turnuva havuzunu 16'da tutmak için öğretmen bu kaydı pasifleştirir.
-  const entries = (await get('/api/teacher/entries', { token: teacher })).data.entries;
+  const entries = (await revealDeep((await get('/api/teacher/entries', { token: teacher })).data, teacherPrivate)).entries;
   const e = entries.find(x => x.schoolNo === '0777');
   assert.equal((await post('/api/teacher/verify', { entryId: e.id, verified: false, active: false }, { token: teacher })).status, 200);
 });
@@ -145,6 +171,23 @@ await step('yanlış şifre: genel hata, 5 denemeden sonra bekleme; olmayan numa
   for (let i = 0; i < 5; i++) await post('/api/login', { schoolNo: '0123', pin: '0000' });
   const locked = await post('/api/login', { schoolNo: '0123', pin: '0000' });
   assert.equal(locked.status, 429);
+});
+
+await step('sunucu yanıtlarında düz ad ve okul numarası yok; öğretmenin anahtarıyla açılır', async () => {
+  const raw = (await get('/api/teacher/entries', { token: teacher })).data;
+  const text = JSON.stringify(raw);
+  for (const s of students) {
+    assert.ok(!text.includes(s.name), `düz ad: ${s.name}`);
+    assert.ok(!text.includes(`"${s.schoolNo}"`), `düz numara: ${s.schoolNo}`);
+  }
+  assert.ok(raw.entries.every(e => isSealed(e.name) && isSealed(e.schoolNo)));
+  assert.ok(!text.includes('lookupKey'), 'arama özeti öğretmene de gönderilmez');
+  const open = await revealDeep(raw, teacherPrivate);
+  for (const s of students) assert.ok(open.entries.some(e => e.name === s.name && e.schoolNo === s.schoolNo && e.section === s.section), s.name);
+  const meText = JSON.stringify((await get('/api/me', { token: tokens.get(students[0].schoolNo) })).data);
+  assert.ok(!meText.includes('agt1.') && !meText.includes(students[0].name), 'öğrenci kartında ad ya da jeton olmamalı');
+  const again = await post('/api/teacher/key', { publicKey: (await generateTeacherKeys()).publicJwk, wrapped: (await get('/api/teacher/key', { token: teacher })).data.wrapped }, { token: teacher });
+  assert.equal(again.status, 409, 'kayıt başladıktan sonra anahtar değiştirilemez');
 });
 
 await step('yetkisiz okumalar reddedilir', async () => {
@@ -237,17 +280,19 @@ await step('ilk hamle: süre sunucuda düşülür, 10 sn eklenir; tekrar istek s
 });
 
 await step('öğretmen maç ekranında gerçek ad ve şube görür; oyuncu yalnız takma ad görür', async () => {
-  const row = (await get('/api/teacher/live', { token: teacher })).data.tables.find(t => t.matchId === matchId);
-  const tv = (await get(`/api/match/${matchId}/view`, { token: teacher })).data;
+  const row = await revealDeep((await get('/api/teacher/live', { token: teacher })).data.tables.find(t => t.matchId === matchId), teacherPrivate);
+  const rawTv = (await get(`/api/match/${matchId}/view`, { token: teacher })).data;
+  assert.ok(isSealed(rawTv.black) && isSealed(rawTv.white), 'maç nesnesi de adı yalnız şifreli tutar');
+  const tv = await revealDeep(rawTv, teacherPrivate);
   assert.equal(tv.black, row.black);
   assert.equal(tv.white, row.white);
+  assert.ok(students.some(s => s.name === tv.black) && students.some(s => s.name === tv.white), 'çözülen ad öğrenci listesinde olmalı');
   assert.equal(tv.blackNick, row.blackNick);
   assert.ok(tv.blackSection && tv.whiteSection, 'şube eksik');
-  assert.notEqual(tv.black, tv.blackNick);
   const pv = JSON.stringify((await get(`/api/match/${matchId}/view`, { token: blackToken })).data);
-  for (const real of [row.black, row.white]) assert.ok(!pv.includes(real), `oyuncu görünümünde gerçek ad: ${real}`);
+  for (const real of [row.black, row.white, rawTv.black, rawTv.white]) assert.ok(!pv.includes(real), `oyuncu görünümünde ad: ${real}`);
   const sv = JSON.stringify((await get(`/api/watch/${tv.publicId}`, { origin: null })).data);
-  for (const real of [row.black, row.white, row.blackNick]) assert.ok(!sv.includes(real), `izleyicide ad: ${real}`);
+  for (const real of [row.black, row.white, row.blackNick, rawTv.black]) assert.ok(!sv.includes(real), `izleyicide ad: ${real}`);
 });
 
 await step('aynı sürüme iki hamle: yalnız biri kabul edilir', async () => {
@@ -393,7 +438,9 @@ await step('CSV yalnız öğretmene; okul numarası ve şifre içermez', async (
   const csv = await get('/api/teacher/standings.csv', { token: teacher });
   assert.equal(csv.status, 200);
   assert.match(csv.data, /Sıra/);
-  for (const s of students) { assert.ok(!csv.data.includes(`,"${s.schoolNo}"`)); assert.ok(!csv.data.includes(`"${s.pin}"`)); }
+  for (const s of students) { assert.ok(!csv.data.includes(s.name)); assert.ok(!csv.data.includes(`"${s.pin}"`)); }
+  const opened = await revealText(csv.data, teacherPrivate);
+  for (const s of students) { assert.ok(opened.includes(`"${s.name}"`), s.name); assert.ok(!opened.includes(`"${s.schoolNo}"`)); }
   assert.equal((await get('/api/teacher/standings.csv', { token: tokens.get('0100') })).status, 403);
 });
 

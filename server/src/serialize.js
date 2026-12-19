@@ -48,6 +48,6 @@ export function registryToJSON(r) {
 }
 export function registryFromJSON(j) {
   const r = { bySchoolNo: new Map(), byId: new Map(), nicknames: new Set() };
-  for (const e of j?.entries || []) { r.bySchoolNo.set(e.schoolNo, e); r.byId.set(e.id, e); r.nicknames.add(e.nickname); }
+  for (const e of j?.entries || []) { r.bySchoolNo.set(e.lookupKey ?? e.schoolNo, e); r.byId.set(e.id, e); r.nicknames.add(e.nickname); }
   return r;
 }
