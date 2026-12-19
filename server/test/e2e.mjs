@@ -1,0 +1,383 @@
+/**
+ * server/test/e2e.mjs
+ *
+ * Yerel Wrangler sunucusuna karşı uçtan uca deneme (gerçek HTTP + WebSocket).
+ * Önce: `npm run secrets` ve `npm run dev` (ayrı terminal). Sonra: `npm run e2e`.
+ * Tüm öğrenciler kurgusaldır. Her çalıştırma yeni bir turnuva ister:
+ * `.wrangler/state` silinerek ya da TOURNAMENT_ID değiştirilerek.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { totpAt } from '../src/crypto.js';
+
+const API = process.env.API || 'http://127.0.0.1:8787';
+const ORIGIN = 'http://localhost:3000';
+const here = path.dirname(fileURLToPath(import.meta.url));
+const vars = Object.fromEntries(fs.readFileSync(path.join(here, '..', '.dev.vars'), 'utf8').split('\n').filter(l => l.includes('=') && !l.startsWith('#')).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+const SECTIONS = ['5-A', '5-B', '5-C', '6-A', '6-B', '7-A', '7-B', '8-A'];
+
+let passed = 0, failed = 0;
+async function step(name, fn) {
+  try { await fn(); console.log('  ✓', name); passed++; } catch (e) { console.error('  ✗', name, '-', e.message); failed++; }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function call(method, p, { token, body, origin = ORIGIN } = {}) {
+  const headers = { 'content-type': 'application/json' };
+  if (origin) headers.Origin = origin;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(API + p, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  return { status: res.status, data, headers: res.headers };
+}
+const get = (p, o) => call('GET', p, o);
+const post = (p, body, o = {}) => call('POST', p, { ...o, body });
+
+function openWs(p, token) {
+  const url = API.replace(/^http/, 'ws') + p;
+  const ws = token ? new WebSocket(url, ['agt.v1', token]) : new WebSocket(url);
+  const messages = [];
+  const waiters = [];
+  ws.addEventListener('message', e => {
+    if (e.data === 'pong') return;
+    const m = JSON.parse(e.data);
+    messages.push(m);
+    for (const w of [...waiters]) if (w.pred(m)) { waiters.splice(waiters.indexOf(w), 1); w.resolve(m); }
+  });
+  const opened = new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', reject); });
+  const next = (pred, ms = 5000) => {
+    const hit = messages.find(pred);
+    if (hit) return Promise.resolve(hit);
+    return new Promise((resolve, reject) => { const w = { pred, resolve }; waiters.push(w); setTimeout(() => reject(new Error('WS zaman aşımı')), ms); });
+  };
+  return { ws, messages, opened, next, clear: () => messages.splice(0) };
+}
+
+const teacherCode = () => totpAt(vars.TEACHER_TOTP_SECRET, Math.floor(Date.now() / 30000));
+
+const students = Array.from({ length: 16 }, (_, i) => ({
+  name: `Deneme Öğrenci ${String.fromCharCode(65 + i)}`,
+  schoolNo: String(100 + i).padStart(4, '0'),
+  section: SECTIONS[i % 8],
+  pin: String(1000 + i * 7).slice(-4),
+}));
+
+let teacher;
+const tokens = new Map();
+
+console.log(`\nUçtan uca deneme · ${API}`);
+
+await step('başka kaynaktan gelen istek reddedilir (CORS)', async () => {
+  const r = await get('/api/info', { origin: 'https://kotu.example' });
+  assert.equal(r.status, 403);
+});
+
+await step('girişsiz bilgi: 8 şube, 9×9, komi 3,5; özel alan yok', async () => {
+  const r = await get('/api/info');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.sections, SECTIONS);
+  assert.equal(r.data.rules.boardSize, 9);
+  assert.equal(r.data.rules.komi, 3.5);
+  assert.equal(r.headers.get('access-control-allow-origin'), ORIGIN);
+});
+
+await step('öğretmen: yanlış TOTP reddedilir, parola + TOTP ile giriş', async () => {
+  const bad = await post('/api/teacher/login', { password: vars.TEACHER_DEV_PASSWORD, code: '000000' });
+  assert.equal(bad.status, 401);
+  const ok = await post('/api/teacher/login', { password: vars.TEACHER_DEV_PASSWORD, code: await teacherCode() });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  teacher = ok.data.token;
+});
+
+let slotR1, slotR2;
+await step('öğretmen ilk iki tur için tarihli saat açar', async () => {
+  const start = Date.now() + 4000;
+  const r1 = await post('/api/teacher/slots', { round: 1, startsAt: [start, start + 75 * 60000] }, { token: teacher });
+  const r2 = await post('/api/teacher/slots', { round: 2, startsAt: [start + 2000] }, { token: teacher });
+  assert.equal(r1.status, 200);
+  slotR1 = r1.data.slots[0].id;
+  slotR2 = r2.data.slots[0].id;
+  assert.match(r1.data.slots[0].label, /\d{2}\.\d{2}/);
+});
+
+await step('liste dışı şube sunucuda reddedilir', async () => {
+  const r = await post('/api/register', { name: 'Deneme Dışarıda', schoolNo: '9999', section: '9-Z', pin: '1234', pinRepeat: '1234' });
+  assert.equal(r.status, 400);
+  assert.ok(r.data.errors.includes('SECTION_INVALID'));
+});
+
+await step('16 kurgusal öğrenci kaydolur; kart hemen açılır, şifre hiçbir yanıtta yok', async () => {
+  for (const s of students) {
+    const r = await post('/api/register', { ...s, pinRepeat: s.pin, availability: { 1: { slots: [slotR1] }, 2: { slots: [slotR2] } } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.ok(!JSON.stringify(r.data).includes(`"${s.pin}"`));
+    assert.equal(r.data.card.section, s.section);
+    assert.match(r.data.card.nickname, /^\S+ \S+/);
+    tokens.set(s.schoolNo, r.data.token);
+  }
+});
+
+await step('aynı numarayla eşzamanlı iki kayıt: tek kart, ikinci şifre geçersiz', async () => {
+  const base = { name: 'Deneme Eşzamanlı', schoolNo: '0777', section: '6-A' };
+  const [a, b] = await Promise.all([
+    post('/api/register', { ...base, pin: '1111', pinRepeat: '1111' }),
+    post('/api/register', { ...base, pin: '2222', pinRepeat: '2222' }),
+  ]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  const winnerPin = a.status === 200 ? '1111' : '2222';
+  const loserPin = winnerPin === '1111' ? '2222' : '1111';
+  assert.equal((await post('/api/login', { schoolNo: '0777', pin: winnerPin })).status, 200);
+  assert.equal((await post('/api/login', { schoolNo: '0777', pin: loserPin })).status, 401);
+  // Turnuva havuzunu 16'da tutmak için öğretmen bu kaydı pasifleştirir.
+  const entries = (await get('/api/teacher/entries', { token: teacher })).data.entries;
+  const e = entries.find(x => x.schoolNo === '0777');
+  assert.equal((await post('/api/teacher/verify', { entryId: e.id, verified: false, active: false }, { token: teacher })).status, 200);
+});
+
+await step('yanlış şifre: genel hata, 5 denemeden sonra bekleme; olmayan numara aynı yanıtı alır', async () => {
+  const none = await post('/api/login', { schoolNo: '5555', pin: '0000' });
+  const wrong = await post('/api/login', { schoolNo: students[0].schoolNo, pin: '0000' });
+  assert.equal(none.status, 401); assert.equal(wrong.status, 401);
+  assert.equal(none.data.message, wrong.data.message);
+  for (let i = 0; i < 5; i++) await post('/api/login', { schoolNo: '0123', pin: '0000' });
+  const locked = await post('/api/login', { schoolNo: '0123', pin: '0000' });
+  assert.equal(locked.status, 429);
+});
+
+await step('yetkisiz okumalar reddedilir', async () => {
+  assert.equal((await get('/api/teacher/entries')).status, 401);
+  assert.equal((await get('/api/teacher/entries', { token: tokens.get('0100') })).status, 403);
+  assert.equal((await get('/api/me', { token: teacher })).status, 403);
+  assert.equal((await get('/api/internal/auth')).status, 404);
+});
+
+let round1;
+await step('1. tur taslağı: 8 masa, ortak saat; iki kez yayın aynı masaları döndürür', async () => {
+  const d = await post('/api/teacher/draft', {}, { token: teacher });
+  assert.equal(d.status, 200, JSON.stringify(d.data));
+  assert.equal(d.data.round.pairs.length, 8);
+  assert.equal(d.data.round.bye, null);
+  const a = await post('/api/teacher/publish', { round: 1, draftVersion: d.data.round.draftVersion }, { token: teacher });
+  const b = await post('/api/teacher/publish', { round: 1, draftVersion: d.data.round.draftVersion }, { token: teacher });
+  assert.equal(a.status, 200, JSON.stringify(a.data));
+  assert.ok(b.data.duplicate);
+  assert.deepEqual(a.data.matches, b.data.matches);
+  round1 = d.data.round;
+});
+
+let blackToken, whiteToken, otherToken, matchId, publicId;
+await step('kart eşleşmeyi gösterir: saat, masa, renk, rakibin takma adı', async () => {
+  for (const s of students) {
+    const me = (await get('/api/me', { token: tokens.get(s.schoolNo) })).data;
+    if (me.next?.table === 1) {
+      if (me.next.color === 'black') blackToken = tokens.get(s.schoolNo); else whiteToken = tokens.get(s.schoolNo);
+      matchId = me.next.matchId;
+      assert.ok(me.next.opponent && !me.next.opponent.includes('Deneme'), 'rakip takma adla görünmeli');
+      assert.match(me.next.slotLabel, /\d{2}\.\d{2}/);
+    } else if (me.next?.table === 2 && !otherToken) otherToken = tokens.get(s.schoolNo);
+  }
+  assert.ok(blackToken && whiteToken && otherToken);
+  assert.equal((await post('/api/confirm-time', { matchId }, { token: blackToken })).status, 200);
+});
+
+let bws, wws, sws;
+await step('oyuncu WebSocket\'i belirteçle bağlanır, adreste belirteç yok', async () => {
+  bws = openWs(`/api/match/${matchId}/ws`, blackToken);
+  wws = openWs(`/api/match/${matchId}/ws`, whiteToken);
+  await Promise.all([bws.opened, wws.opened]);
+  const first = await bws.next(m => m.type === 'state');
+  assert.equal(first.view.myColor, 'black');
+  assert.equal(first.view.phase, 'scheduled');
+});
+
+await step('randevudan önce hazır olunsa da saat randevu saatinde başlar', async () => {
+  const cmd = (token, body) => post(`/api/match/${matchId}/command`, body, { token });
+  await cmd(blackToken, { type: 'ready', requestId: 'r-b' });
+  await cmd(whiteToken, { type: 'ready', requestId: 'r-w' });
+  const v = await bws.next(m => m.view.phase === 'playing', 15000);
+  assert.equal(v.view.clock.running, 'black');
+  assert.ok(v.view.serverNow >= v.view.scheduledAt, 'randevu saatinden önce başlamamalı');
+});
+
+let version;
+await step('başka masanın oyuncusu ve izleyici hamle gönderemez', async () => {
+  const v = (await get(`/api/match/${matchId}/view`, { token: blackToken })).data;
+  version = v.version;
+  const other = await post(`/api/match/${matchId}/command`, { type: 'play', x: 4, y: 4, expectedVersion: version }, { token: otherToken });
+  assert.equal(other.status, 403);
+  const anon = await post(`/api/match/${matchId}/command`, { type: 'play', x: 4, y: 4, expectedVersion: version });
+  assert.equal(anon.status, 401);
+});
+
+await step('ilk hamle: süre sunucuda düşülür, 10 sn eklenir; tekrar istek süreyi artırmaz', async () => {
+  const body = { type: 'play', x: 4, y: 4, expectedVersion: version, requestId: 'm1' };
+  const a = await post(`/api/match/${matchId}/command`, body, { token: blackToken });
+  assert.equal(a.status, 200, JSON.stringify(a.data));
+  const v1 = (await get(`/api/match/${matchId}/view`, { token: blackToken })).data;
+  assert.ok(v1.clock.black > 20 * 60000 && v1.clock.black <= 20 * 60000 + 10000, `kalan ${v1.clock.black}`);
+  const again = await post(`/api/match/${matchId}/command`, body, { token: blackToken });
+  assert.ok(again.data.duplicate);
+  const v2 = (await get(`/api/match/${matchId}/view`, { token: blackToken })).data;
+  assert.equal(v2.moves.length, 1);
+  assert.equal(v2.clock.black, v1.clock.black);
+});
+
+await step('aynı sürüme iki hamle: yalnız biri kabul edilir', async () => {
+  const v = (await get(`/api/match/${matchId}/view`, { token: whiteToken })).data;
+  const [a, b] = await Promise.all([
+    post(`/api/match/${matchId}/command`, { type: 'play', x: 2, y: 2, expectedVersion: v.version }, { token: whiteToken }),
+    post(`/api/match/${matchId}/command`, { type: 'play', x: 6, y: 6, expectedVersion: v.version }, { token: whiteToken }),
+  ]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+});
+
+await step('girişsiz izleme: canlı liste ve masa açılır; ad, şube, numara, takma ad yok', async () => {
+  const live = await get('/api/live', { origin: null });
+  assert.equal(live.status, 200);
+  const row = live.data.tables.find(t => t.table === 1 && t.round === 1);
+  assert.ok(row, 'başlamış masa listede');
+  publicId = row.publicId;
+  const view = await get(`/api/watch/${publicId}`, { origin: null });
+  assert.equal(view.status, 200);
+  assert.equal(view.data.grid.length, 81);
+  const all = JSON.stringify(live.data) + JSON.stringify(view.data);
+  for (const s of students) { assert.ok(!all.includes(s.name)); assert.ok(!all.includes(`"${s.schoolNo}"`)); }
+  for (const banned of ['nickname', 'opponent', 'section', 'schoolNo', 'scheduledAt', 'blackId', 'matchId', 'chat']) assert.ok(!all.includes(banned), banned);
+  const nicks = [round1.pairs[0].black.nickname, round1.pairs[0].white.nickname];
+  for (const n of nicks) assert.ok(!all.includes(n), 'takma ad girişsiz yayında olmamalı');
+});
+
+await step('izleyici yazamaz; başlamamış masa izlenemez', async () => {
+  assert.equal((await post(`/api/watch/${publicId}`, { type: 'play', x: 0, y: 0 }, { origin: null })).status, 405);
+  assert.equal((await get('/api/watch/000000000000000000', { origin: null })).status, 404);
+});
+
+await step('izleyici WebSocket\'i hamleleri alır, sohbet almaz', async () => {
+  sws = openWs(`/api/watch/${publicId}/ws`);
+  await sws.opened;
+  await sws.next(m => m.type === 'state');
+  sws.clear();
+  const v = (await get(`/api/match/${matchId}/view`, { token: blackToken })).data;
+  await post(`/api/match/${matchId}/command`, { type: 'play', x: 6, y: 2, expectedVersion: v.version }, { token: blackToken });
+  const upd = await sws.next(m => m.type === 'state' && m.view.moves.length === 3);
+  assert.equal(upd.view.lastMove.color, 'black');
+  await post(`/api/match/${matchId}/chat`, { messageId: 'c-spec', phraseId: 'hello' }, { token: whiteToken });
+  await sleep(300);
+  assert.ok(!JSON.stringify(sws.messages).includes('Merhaba'));
+});
+
+await step('hazır sohbet: rakip görür; geçersiz ifade, çift ileti ve 3 sn sınırı', async () => {
+  const msg = await bws.next(m => m.view.chat?.some(c => c.text === 'Merhaba!'));
+  assert.ok(msg);
+  const bad = await post(`/api/match/${matchId}/chat`, { messageId: 'c2', phraseId: 'serbest yazı' }, { token: whiteToken });
+  assert.equal(bad.status, 409);
+  const dup = await post(`/api/match/${matchId}/chat`, { messageId: 'c-spec', phraseId: 'hello' }, { token: whiteToken });
+  assert.ok(dup.data.duplicate);
+  const fast = await post(`/api/match/${matchId}/chat`, { messageId: 'c3', phraseId: 'thanks' }, { token: whiteToken });
+  assert.equal(fast.data.reason, 'RATE_LIMITED');
+  const other = await post(`/api/match/${matchId}/chat`, { messageId: 'c4', phraseId: 'hello' }, { token: otherToken });
+  assert.equal(other.status, 403);
+});
+
+await step('ileti bildirimi öğretmene gider, rakibe gösterilmez', async () => {
+  const v = (await get(`/api/match/${matchId}/view`, { token: blackToken })).data;
+  const seq = v.chat.find(c => c.text === 'Merhaba!').seq;
+  assert.equal((await post(`/api/match/${matchId}/chat/report`, { seq, reason: 'deneme' }, { token: blackToken })).status, 200);
+  const reports = (await get('/api/teacher/reports', { token: teacher })).data;
+  assert.equal(reports.length, 1);
+  const wv = (await get(`/api/match/${matchId}/view`, { token: whiteToken })).data;
+  assert.ok(!JSON.stringify(wv).toLowerCase().includes('report'));
+});
+
+await step('iki pas → sayım; itiraz → hakem; sonuç kendiliğinden kesinleşmez', async () => {
+  for (const tok of [whiteToken, blackToken]) {
+    const v = (await get(`/api/match/${matchId}/view`, { token: tok })).data;
+    const r = await post(`/api/match/${matchId}/command`, { type: 'pass', expectedVersion: v.version }, { token: tok });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+  }
+  await post(`/api/match/${matchId}/command`, { type: 'disputeScore' }, { token: whiteToken });
+  const live = (await get('/api/teacher/live', { token: teacher })).data;
+  assert.equal(live.tables[0].table, 1, 'yardım isteyen masa önce');
+  assert.ok(live.counts.referee >= 1);
+  const tv = (await get(`/api/match/${matchId}/view`, { token: teacher })).data;
+  assert.equal(tv.phase, 'review');
+  assert.equal(tv.grid.length, 81, 'hakem aynı konumu görür');
+});
+
+await step('öğretmen gerekçeyle karar verir; sonuç karta ve sıralamaya yansır, sohbet silinir', async () => {
+  const r = await post(`/api/match/${matchId}/command`, { type: 'resolve', reason: 'score', note: 'Sayım iki oyuncuyla kontrol edildi', deadPoints: [] }, { token: teacher });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const v = (await get(`/api/match/${matchId}/view`, { token: blackToken })).data;
+  assert.equal(v.phase, 'finished');
+  assert.deepEqual(v.chat, []);
+  await sleep(200);
+  const me = (await get('/api/me', { token: blackToken })).data;
+  assert.ok(me.history[0].result, 'kartta sonuç');
+});
+
+/** Bir turun kalan masalarını öğretmen kararıyla bitirir (kurgusal sonuç). */
+async function finishRound(roundNo) {
+  const live = (await get('/api/teacher/live', { token: teacher })).data;
+  for (const t of live.tables.filter(x => x.round === roundNo && x.summary?.phase !== 'finished')) {
+    const winner = t.table % 2 ? 1 : 2;
+    const r = await post(`/api/match/${t.matchId}/command`, { type: 'resolve', reason: 'referee', winner, note: 'Kurgusal deneme sonucu' }, { token: teacher });
+    assert.equal(r.status, 200, `${t.matchId}: ${JSON.stringify(r.data)}`);
+  }
+  await sleep(300);
+  const c = await post('/api/teacher/close', { round: roundNo }, { token: teacher });
+  assert.equal(c.status, 200, JSON.stringify(c.data));
+}
+
+await step('1. tur kapanır; 2–5. turlar taslak → yayın → sonuç → kapanış', async () => {
+  await finishRound(1);
+  for (let r = 2; r <= 5; r++) {
+    if (r >= 3) assert.equal((await post('/api/teacher/slots', { round: r, startsAt: [Date.now() + 3600000 * r] }, { token: teacher })).status, 200);
+    const d = await post('/api/teacher/draft', {}, { token: teacher });
+    assert.equal(d.status, 200, JSON.stringify(d.data));
+    assert.equal(d.data.round.pairs.length, 8, `tur ${r}: ${JSON.stringify(d.data.round.reasons)}`);
+    assert.equal((await post('/api/teacher/publish', { round: r, draftVersion: d.data.round.draftVersion }, { token: teacher })).status, 200);
+    await finishRound(r);
+  }
+});
+
+await step('16 kişi, 5 tur: 40 maç, herkes 5 farklı rakip; nihai tablo sabit', async () => {
+  const opp = new Map();
+  let games = 0;
+  for (const s of students) {
+    const me = (await get('/api/me', { token: tokens.get(s.schoolNo) })).data;
+    const set = new Set(me.history.filter(h => h.opponent).map(h => h.opponent));
+    opp.set(s.schoolNo, set.size);
+    games += me.history.filter(h => h.opponent).length;
+    assert.equal(me.status, 'final');
+    assert.ok(me.final.rank >= 1);
+  }
+  assert.equal(games / 2, 40);
+  for (const n of opp.values()) assert.equal(n, 5);
+});
+
+await step('altıncı tur sunucuda reddedilir', async () => {
+  const d = await post('/api/teacher/draft', {}, { token: teacher });
+  assert.equal(d.status, 409);
+  assert.equal(d.data.reason, 'TOURNAMENT_FINAL');
+});
+
+await step('CSV yalnız öğretmene; okul numarası ve şifre içermez', async () => {
+  const csv = await get('/api/teacher/standings.csv', { token: teacher });
+  assert.equal(csv.status, 200);
+  assert.match(csv.data, /Sıra/);
+  for (const s of students) { assert.ok(!csv.data.includes(`,"${s.schoolNo}"`)); assert.ok(!csv.data.includes(`"${s.pin}"`)); }
+  assert.equal((await get('/api/teacher/standings.csv', { token: tokens.get('0100') })).status, 403);
+});
+
+await step('çıkış oturumu geçersiz kılar', async () => {
+  const tok = tokens.get('0101');
+  assert.equal((await post('/api/logout', {}, { token: tok })).status, 200);
+  assert.equal((await get('/api/me', { token: tok })).status, 401);
+});
+
+for (const c of [bws, wws, sws]) try { c?.ws.close(); } catch { /* */ }
+console.log(`\nToplam: ${passed + failed}  ✓ ${passed}  ✗ ${failed}`);
+process.exit(failed ? 1 : 0);

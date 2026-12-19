@@ -1,0 +1,551 @@
+/**
+ * server/src/tournamentObject.js
+ *
+ * Turnuva başına bir Durable Object: kayıt, oturum, uygunluk, tur taslağı ve
+ * yayını, sonuçlar, sıralama ve denetim kaydı. Tek iş parçacıklı olduğu için
+ * okul numarası benzersizliği burada atomiktir (denetim ile ekleme arasında
+ * `await` yoktur).
+ *
+ * Gizlilik sınırları:
+ *  - Şifre yalnız özet olarak `creds` anahtarında durur; hiçbir yanıtta dönmez.
+ *  - Okul numarası kayıt anahtarı ya da URL olmaz; iç kimlik rastgeledir.
+ *  - Girişsiz uçlar (/api/info, /api/live, izleme) yalnız izinli alanları üretir.
+ *  - Denetim kaydında şifre ve okul numarası yoktur.
+ */
+import { DurableObject } from 'cloudflare:workers';
+import { createTournamentConfig } from '../../core/tournament/config.js';
+import { validateRegistration, registerEntry, assignNickname, rulesSummary, MESSAGES, createRegistry } from '../../core/tournament/registration.js';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js';
+import { standingsCsv } from '../../core/tournament/standings.js';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex } from './crypto.js';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js';
+import { json, fail, readJson } from './http.js';
+
+const DAY = 86400000;
+const STUDENT_SESSION_MS = 14 * DAY;
+const TEACHER_SESSION_MS = 12 * 3600000;
+const RESET_WINDOW_MS = 30 * 60000;
+// Okuldaki tüm cihazlar tek IP'den çıkabilir: IP sınırı gevşek, hesap sınırı sıkı.
+const IP_WINDOW_MS = 10 * 60000;
+const IP_LIMIT = { login: 300, register: 200, teacher: 20, reset: 60 };
+const ACCOUNT_FREE_FAILS = 5;
+
+const fmt = new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+const slotLabel = ms => fmt.format(new Date(ms)).replace(/:/, '.');
+
+export class TournamentObject extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      const [core, creds, sessions] = await Promise.all([ctx.storage.get('core'), ctx.storage.get('creds'), ctx.storage.get('sessions')]);
+      this.loadCore(core);
+      this.creds = creds || {};
+      this.sessions = sessions || {};
+    });
+  }
+
+  loadCore(core) {
+    const id = this.env.TOURNAMENT_ID || 'pilot';
+    this.cfg = createTournamentConfig({ id, title: 'Okul Go Turnuvası' });
+    this.reg = core ? registryFromJSON(core.registry) : createRegistry();
+    this.t = core ? tournamentFromJSON(core.tournament, this.cfg) : createTournament(this.cfg);
+    this.avail = core?.avail || {};
+    this.slots = core?.slots || {};
+    this.matches = core?.matches || {};
+    this.publicIndex = core?.publicIndex || {};
+    this.settings = core?.settings || { registrationOpen: true };
+    this.limits = core?.limits || { acct: {}, ip: {} };
+    this.resetAllowed = core?.resetAllowed || {};
+    this.reports = core?.reports || [];
+    this.reschedules = core?.reschedules || [];
+    this.teacherTotpLast = core?.teacherTotpLast ?? -1;
+    this.teacherFails = core?.teacherFails || { fails: 0, until: 0 };
+  }
+
+  async saveCore() {
+    await this.ctx.storage.put('core', {
+      registry: registryToJSON(this.reg), tournament: tournamentToJSON(this.t), avail: this.avail, slots: this.slots,
+      matches: this.matches, publicIndex: this.publicIndex, settings: this.settings, limits: this.limits,
+      resetAllowed: this.resetAllowed, reports: this.reports, reschedules: this.reschedules,
+      teacherTotpLast: this.teacherTotpLast, teacherFails: this.teacherFails,
+    });
+  }
+  saveCreds() { return this.ctx.storage.put('creds', this.creds); }
+  saveSessions() { return this.ctx.storage.put('sessions', this.sessions); }
+
+  /* ── Yönlendirme ── */
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const p = url.pathname;
+    const m = request.method;
+    const now = Date.now();
+    const ip = request.headers.get('x-client-ip') || 'local';
+    try {
+      // Worker'ın iç çağrıları (dışarıdan erişilemez: Worker /internal yolunu iletmez).
+      if (p === '/internal/auth') return json({ actor: await this.actorOf(request.headers.get('x-token'), now) });
+      if (p.startsWith('/internal/public/')) return this.resolvePublic(decodeURIComponent(p.slice(17)));
+      if (p === '/internal/match-update' && m === 'POST') return this.matchUpdate(await request.json());
+      if (p === '/internal/chat-report' && m === 'POST') { this.reports.push(await request.json()); await this.saveCore(); return json({ ok: true }); }
+
+      if (p === '/api/info') return json(this.info());
+      if (p === '/api/live') return json(this.liveTables(now));
+      if (p === '/api/register' && m === 'POST') return this.register(await readJson(request), ip, now);
+      if (p === '/api/login' && m === 'POST') return this.login(await readJson(request), ip, now);
+      if (p === '/api/reset-pin' && m === 'POST') return this.resetPin(await readJson(request), ip, now);
+      if (p === '/api/teacher/login' && m === 'POST') return this.teacherLogin(await readJson(request), ip, now);
+
+      const token = bearer(request);
+      const actor = await this.actorOf(token, now);
+      if (!actor) return fail(401, 'AUTH_REQUIRED');
+      if (p === '/api/logout' && m === 'POST') { delete this.sessions[await sha256Hex(token)]; await this.saveSessions(); return json({ ok: true }); }
+
+      if (actor.role === 'player') {
+        if (p === '/api/me') return json(this.card(actor.playerId, now));
+        if (p === '/api/availability' && m === 'POST') return this.saveAvailability(actor.playerId, await readJson(request), now);
+        if (p === '/api/reschedule' && m === 'POST') return this.requestReschedule(actor.playerId, await readJson(request), now);
+        if (p === '/api/confirm-time' && m === 'POST') return this.confirmTime(actor.playerId, await readJson(request));
+        return fail(p.startsWith('/api/teacher/') ? 403 : 404, p.startsWith('/api/teacher/') ? 'FORBIDDEN' : 'NOT_FOUND');
+      }
+      if (actor.role === 'teacher' && p.startsWith('/api/teacher/')) return this.teacher(p.slice(13), m, request, now);
+      return fail(403, 'FORBIDDEN');
+    } catch (e) {
+      if (e instanceof SyntaxError || e.message === 'BODY_TOO_LARGE') return fail(400, 'BAD_REQUEST');
+      throw e;
+    }
+  }
+
+  /* ── Oturum ── */
+
+  async newSession(role, playerId, now) {
+    const token = randomHex(32);
+    this.sessions[await sha256Hex(token)] = { role, playerId: playerId || null, created: now, exp: now + (role === 'teacher' ? TEACHER_SESSION_MS : STUDENT_SESSION_MS) };
+    for (const [k, s] of Object.entries(this.sessions)) if (s.exp < now) delete this.sessions[k];
+    await this.saveSessions();
+    return token;
+  }
+
+  async actorOf(token, now) {
+    if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
+    const s = this.sessions[await sha256Hex(token)];
+    if (!s || s.exp < now) return null;
+    if (s.role === 'player') {
+      const e = this.reg.byId.get(s.playerId);
+      if (!e || !e.active) return null;
+      return { role: 'player', playerId: s.playerId };
+    }
+    return { role: s.role };
+  }
+
+  revokeSessions(playerId) {
+    for (const [k, s] of Object.entries(this.sessions)) if (s.playerId === playerId) delete this.sessions[k];
+  }
+
+  /* ── Deneme sınırları ── */
+
+  ipAllowed(kind, ip, now) {
+    const key = `${kind}:${ip}`;
+    const w = this.limits.ip[key];
+    if (!w || now - w.start > IP_WINDOW_MS) { this.limits.ip[key] = { start: now, count: 1 }; return true; }
+    w.count += 1;
+    return w.count <= IP_LIMIT[kind];
+  }
+
+  /** Hesap başına artan bekleme. Var olmayan numara için de tutulur: hesap varlığı sızmaz. */
+  accountLock(schoolNo, now) {
+    const a = this.limits.acct[schoolNo];
+    return a && a.until > now ? Math.ceil((a.until - now) / 1000) : 0;
+  }
+  accountFail(schoolNo, now) {
+    const a = this.limits.acct[schoolNo] || (this.limits.acct[schoolNo] = { fails: 0, until: 0 });
+    a.fails += 1;
+    if (a.fails >= ACCOUNT_FREE_FAILS) a.until = now + Math.min(3600000, 30000 * 2 ** (a.fails - ACCOUNT_FREE_FAILS));
+  }
+
+  /* ── Girişsiz uçlar ── */
+
+  info() {
+    return {
+      title: this.cfg.title,
+      sections: this.cfg.sections,
+      rules: this.cfg.rules,
+      rulesSummary: rulesSummary(this.cfg),
+      registrationOpen: this.settings.registrationOpen && !this.t.rulesLocked,
+      slotRounds: this.cfg.rules.slotRounds,
+      slots: Object.fromEntries(Object.entries(this.slots).filter(([r]) => Number(r) <= this.cfg.rules.slotRounds)),
+      status: this.t.status,
+    };
+  }
+
+  /** Yalnız başlamış masalar; öğrenci kimliği, takma ad ve randevu yok. */
+  liveTables(now) {
+    const out = [];
+    for (const [matchId, m] of Object.entries(this.matches)) {
+      const s = m.summary;
+      if (!s || s.phase === 'scheduled') continue;
+      const age = s.clock.running && !s.paused ? now - s.updatedAt : 0;
+      const clock = { ...s.clock, [s.clock.running]: s.clock.running ? Math.max(0, s.clock[s.clock.running] - age) : undefined };
+      out.push({ publicId: m.publicId, round: m.round, table: m.table, phase: s.phase === 'review' ? 'counting' : s.phase, toPlay: s.toPlay, moves: s.moves, lastMove: s.lastMove, clock: { black: clock.black, white: clock.white, running: s.clock.running }, result: s.result });
+      void matchId;
+    }
+    out.sort((a, b) => b.round - a.round || a.table - b.table);
+    return { serverNow: now, tables: out };
+  }
+
+  resolvePublic(publicId) {
+    const matchId = this.publicIndex[publicId];
+    const m = matchId && this.matches[matchId];
+    if (!m || !m.summary || m.summary.phase === 'scheduled') return fail(404, 'NOT_FOUND');
+    return json({ matchId });
+  }
+
+  /* ── Kayıt ve giriş ── */
+
+  cleanAvailability(input) {
+    const out = {};
+    for (let r = 1; r <= this.cfg.rules.slotRounds; r++) {
+      const allowed = new Set((this.slots[r] || []).map(s => s.id));
+      const a = input?.[r] || {};
+      out[r] = { slots: [...new Set((Array.isArray(a.slots) ? a.slots : []).filter(s => allowed.has(s)))], noneFit: Boolean(a.noneFit) };
+    }
+    return out;
+  }
+
+  async register(body, ip, now) {
+    if (!this.settings.registrationOpen || this.t.rulesLocked) return fail(403, 'REGISTRATION_CLOSED');
+    if (!this.ipAllowed('register', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
+    const v = validateRegistration(body, this.cfg);
+    if (!v.ok) return fail(400, 'INVALID', { errors: v.errors, messages: v.errors.map(e => MESSAGES[e]) });
+    // Denetim ve ekleme arasında await yok: eşzamanlı ikinci başvuru burada durur.
+    const id = randomHex(8);
+    const nickname = assignNickname(this.reg.nicknames, randomHex(8));
+    const added = registerEntry(this.reg, v.value, { id, nickname, now });
+    if (!added.ok) return fail(409, 'ALREADY_REGISTERED', { message: MESSAGES.ALREADY_REGISTERED });
+    this.avail[id] = Object.fromEntries(Object.entries(this.cleanAvailability(body.availability)).map(([r, a]) => [r, { ...a, updatedAt: now }]));
+    this.creds[id] = await hashPin(v.value.pin, this.pepper());
+    await this.saveCreds();
+    const token = await this.newSession('player', id, now);
+    await this.saveCore();
+    return json({ ok: true, token, card: this.card(id, now) });
+  }
+
+  pepper() {
+    if (!this.env.PIN_PEPPER || this.env.PIN_PEPPER.length < 32) throw new Error('PIN_PEPPER eksik (server/.dev.vars)');
+    return this.env.PIN_PEPPER;
+  }
+
+  async login(body, ip, now) {
+    if (!this.ipAllowed('login', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
+    const schoolNo = String(body?.schoolNo ?? '').trim();
+    const pin = String(body?.pin ?? '');
+    if (!/^\d{1,8}$/.test(schoolNo) || !/^\d{4}$/.test(pin)) return fail(401, 'LOGIN_FAILED', { message: 'Okul numarası ya da şifre hatalı.' });
+    const wait = this.accountLock(schoolNo, now);
+    if (wait) return fail(429, 'LOCKED', { retryAfter: wait, message: `Çok fazla deneme. ${wait} saniye sonra tekrar dene.` });
+    const entry = this.reg.bySchoolNo.get(schoolNo);
+    const ok = await verifyPin(pin, this.pepper(), entry && entry.active ? this.creds[entry.id] : null);
+    if (!ok) {
+      this.accountFail(schoolNo, now);
+      await this.saveCore();
+      return fail(401, 'LOGIN_FAILED', { message: 'Okul numarası ya da şifre hatalı.' });
+    }
+    delete this.limits.acct[schoolNo];
+    const token = await this.newSession('player', entry.id, now);
+    await this.saveCore();
+    return json({ ok: true, token });
+  }
+
+  /** Öğretmen okulda kimliği doğrulayıp sıfırlamayı başlattıysa öğrenci yeni şifre seçer. */
+  async resetPin(body, ip, now) {
+    if (!this.ipAllowed('reset', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
+    const entry = this.reg.bySchoolNo.get(String(body?.schoolNo ?? '').trim());
+    const until = entry && this.resetAllowed[entry.id];
+    if (!entry || !until || until < now) return fail(403, 'RESET_NOT_ALLOWED', { message: 'Şifre sıfırlamayı turnuva öğretmenin başlatmalı.' });
+    const pin = String(body?.pin ?? '');
+    if (!/^\d{4}$/.test(pin)) return fail(400, 'INVALID', { messages: [MESSAGES.PIN_INVALID] });
+    if (String(body?.pinRepeat ?? '') !== pin) return fail(400, 'INVALID', { messages: [MESSAGES.PIN_MISMATCH] });
+    delete this.resetAllowed[entry.id];
+    this.creds[entry.id] = await hashPin(pin, this.pepper());
+    this.revokeSessions(entry.id);
+    await this.saveCreds();
+    const token = await this.newSession('player', entry.id, now);
+    await this.saveCore();
+    return json({ ok: true, token });
+  }
+
+  async teacherLogin(body, ip, now) {
+    if (!this.ipAllowed('teacher', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
+    if (this.teacherFails.until > now) return fail(429, 'LOCKED', { retryAfter: Math.ceil((this.teacherFails.until - now) / 1000) });
+    const passOk = await verifyTeacherPassword(String(body?.password ?? ''), this.env.TEACHER_PASSWORD_HASH);
+    const counter = passOk && this.env.TEACHER_TOTP_SECRET ? await verifyTotp(this.env.TEACHER_TOTP_SECRET, body?.code, now, this.teacherTotpLast) : -1;
+    if (!passOk || counter < 0) {
+      this.teacherFails.fails += 1;
+      if (this.teacherFails.fails >= 3) this.teacherFails.until = now + Math.min(3600000, 60000 * 2 ** (this.teacherFails.fails - 3));
+      await this.saveCore();
+      return fail(401, 'LOGIN_FAILED', { message: 'Parola ya da doğrulama kodu hatalı.' });
+    }
+    this.teacherFails = { fails: 0, until: 0 };
+    this.teacherTotpLast = counter;
+    this.t.audit.push({ action: 'teacherLogin', at: now });
+    const token = await this.newSession('teacher', null, now);
+    await this.saveCore();
+    return json({ ok: true, token });
+  }
+
+  /* ── Öğrenci kartı ── */
+
+  points(now) {
+    return Object.fromEntries(currentStandings(this.t, [...this.reg.byId.keys()]).map(r => [r.id, r]));
+  }
+
+  card(playerId, now) {
+    const e = this.reg.byId.get(playerId);
+    const st = this.points(now)[playerId];
+    const rounds = this.t.rounds.filter(r => r.status !== 'draft');
+    const history = [];
+    let next = null;
+    for (const r of rounds) {
+      if (r.bye === playerId) { history.push({ round: r.no, bye: true, points: 1 }); continue; }
+      if ((r.unpaired || []).includes(playerId)) { history.push({ round: r.no, unpaired: true }); continue; }
+      const mt = r.matches.find(x => x.blackId === playerId || x.whiteId === playerId);
+      if (!mt) continue;
+      const info = this.matches[mt.id];
+      const color = mt.blackId === playerId ? 'black' : 'white';
+      const oppId = color === 'black' ? mt.whiteId : mt.blackId;
+      const res = this.t.results.get(mt.id);
+      const item = {
+        round: r.no, matchId: mt.id, table: mt.table, color,
+        opponent: this.reg.byId.get(oppId)?.nickname || '',
+        startsAt: info?.scheduledAt ?? null, slotLabel: info?.scheduledAt ? slotLabel(info.scheduledAt) : null,
+        confirmed: Boolean(info?.confirmed?.[color]),
+        phase: info?.summary?.phase || 'scheduled',
+        result: res ? { won: res.winnerId === playerId, reason: res.reason } : null,
+      };
+      history.push(item);
+      if (!res) next = item;
+    }
+    const roundNo = Math.min(this.cfg.rules.rounds, Math.max(1, rounds.length));
+    const avail = this.avail[playerId] || {};
+    const canEdit = r => !this.t.rounds.some(x => x.no === r && x.status !== 'draft');
+    return {
+      name: e.name, section: e.section, nickname: e.nickname,
+      round: { current: rounds.length ? roundNo : 0, total: this.cfg.rules.rounds },
+      points: st?.points ?? 0,
+      availability: Object.fromEntries(Object.entries(avail).map(([r, a]) => [r, { slots: a.slots.map(id => ({ id, label: this.slotLabelOf(Number(r), id) })), noneFit: a.noneFit, editable: canEdit(Number(r)) }])),
+      next, history,
+      status: this.t.status,
+      final: this.t.status === 'final' ? { rank: this.t.finalStandings.find(x => x.id === playerId)?.rank ?? null } : null,
+    };
+  }
+
+  slotLabelOf(round, id) {
+    return (this.slots[round] || []).find(s => s.id === id)?.label || id;
+  }
+
+  async saveAvailability(playerId, body, now) {
+    const r = Number(body?.round);
+    if (!(r >= 1 && r <= this.cfg.rules.slotRounds)) return fail(400, 'INVALID_ROUND');
+    if (this.t.rounds.some(x => x.no === r && x.status !== 'draft')) return fail(409, 'USE_RESCHEDULE');
+    const clean = this.cleanAvailability({ [r]: body })[r];
+    this.avail[playerId] = { ...(this.avail[playerId] || {}), [r]: { ...clean, updatedAt: now } };
+    await this.saveCore();
+    return json({ ok: true, card: this.card(playerId, now) });
+  }
+
+  async requestReschedule(playerId, body, now) {
+    const note = String(body?.note ?? '').slice(0, 200);
+    this.reschedules.push({ playerId, matchId: body?.matchId || null, round: Number(body?.round) || null, note, at: now, open: true });
+    await this.saveCore();
+    return json({ ok: true });
+  }
+
+  async confirmTime(playerId, body) {
+    const m = this.matches[body?.matchId];
+    if (!m) return fail(404, 'NO_MATCH');
+    const color = m.blackId === playerId ? 'black' : m.whiteId === playerId ? 'white' : null;
+    if (!color) return fail(403, 'FORBIDDEN');
+    m.confirmed = { ...(m.confirmed || {}), [color]: true };
+    await this.saveCore();
+    return json({ ok: true });
+  }
+
+  /* ── Maçtan gelen bildirim ── */
+
+  async matchUpdate({ summary, result }) {
+    const m = this.matches[summary.matchId];
+    if (!m) return fail(404, 'NO_MATCH');
+    m.summary = summary;
+    let recorded = null;
+    if (result) recorded = recordResult(this.t, result);
+    await this.saveCore();
+    return json({ ok: true, recorded });
+  }
+
+  /* ── Öğretmen ── */
+
+  async teacher(route, method, request, now) {
+    const body = method === 'POST' ? await readJson(request, 32768) : null;
+    const nameOf = id => { const e = this.reg.byId.get(id); return e ? { name: e.name, section: e.section, nickname: e.nickname } : { name: '?', section: '', nickname: '' }; };
+    switch (`${method} ${route}`) {
+      case 'GET entries': return json(this.entriesView());
+      case 'POST registration': this.settings.registrationOpen = Boolean(body.open); this.audit('registration', { open: this.settings.registrationOpen }, now); await this.saveCore(); return json({ ok: true });
+      case 'POST verify': {
+        const e = this.reg.byId.get(body.entryId);
+        if (!e) return fail(404, 'NO_ENTRY');
+        e.verified = Boolean(body.verified);
+        if (body.active !== undefined) e.active = Boolean(body.active);
+        this.audit('verifyEntry', { entryId: e.id, verified: e.verified, active: e.active }, now);
+        await this.saveCore();
+        return json({ ok: true });
+      }
+      case 'POST reset-pin': {
+        const e = this.reg.byId.get(body.entryId);
+        if (!e) return fail(404, 'NO_ENTRY');
+        this.resetAllowed[e.id] = now + RESET_WINDOW_MS;
+        this.revokeSessions(e.id);
+        this.audit('resetPin', { entryId: e.id }, now);
+        await Promise.all([this.saveCore(), this.saveSessions()]);
+        return json({ ok: true, validUntil: this.resetAllowed[e.id] });
+      }
+      case 'POST slots': {
+        const r = Number(body.round);
+        if (!(r >= 1 && r <= this.cfg.rules.rounds)) return fail(400, 'INVALID_ROUND');
+        if (this.t.rounds.some(x => x.no === r && x.status !== 'draft')) return fail(409, 'ROUND_PUBLISHED');
+        const starts = [...new Set((body.startsAt || []).map(Number).filter(Number.isFinite))].sort((a, b) => a - b);
+        this.slots[r] = starts.map(ms => ({ id: `r${r}-${ms}`, startsAt: ms, label: slotLabel(ms) }));
+        this.audit('slots', { round: r, count: starts.length }, now);
+        await this.saveCore();
+        return json({ ok: true, slots: this.slots[r] });
+      }
+      case 'POST draft': return this.draft(body, now, nameOf);
+      case 'POST swap-colors': {
+        const r = swapColors(this.t, Number(body.round), Number(body.table), { note: body.note, now });
+        await this.saveCore();
+        return json(r, r.ok ? 200 : 409);
+      }
+      case 'POST publish': return this.publish(body, now);
+      case 'GET live': return json(this.teacherLive(now, nameOf));
+      case 'GET reschedules': return json(this.reschedules.map(x => ({ ...x, ...nameOf(x.playerId) })));
+      case 'GET reports': return json(this.reports.map(x => ({ ...x, reporter: nameOf(x.reporterId).nickname, author: nameOf(x.authorId).nickname })));
+      case 'POST close': {
+        const r = closeRound(this.t, Number(body.round), { now, playerIds: [...this.reg.byId.keys()], acceptUnfinished: Boolean(body.acceptUnfinished), note: body.note || '' });
+        await this.saveCore();
+        return json(r, r.ok ? 200 : 409);
+      }
+      case 'GET standings': return json({ status: this.t.status, table: (this.t.finalStandings || currentStandings(this.t, [...this.reg.byId.keys()])).map(r => ({ ...r, ...nameOf(r.id) })) });
+      case 'GET standings.csv': {
+        const table = this.t.finalStandings || currentStandings(this.t, [...this.reg.byId.keys()]);
+        return new Response('﻿' + standingsCsv(table, nameOf), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="turnuva-siralama.csv"', 'cache-control': 'no-store' } });
+      }
+      case 'GET audit': return json(this.t.audit);
+      default: return fail(404, 'NOT_FOUND');
+    }
+  }
+
+  audit(action, detail, now) { this.t.audit.push({ action, ...detail, at: now }); }
+
+  entriesView() {
+    const all = [...this.reg.byId.values()];
+    return {
+      sections: this.cfg.sections,
+      registrationOpen: this.settings.registrationOpen,
+      rulesLocked: this.t.rulesLocked,
+      slots: this.slots,
+      entries: all.map(e => {
+        const a = this.avail[e.id] || {};
+        return {
+          id: e.id, name: e.name, schoolNo: e.schoolNo, section: e.section, nickname: e.nickname, verified: e.verified, active: e.active, createdAt: e.createdAt,
+          availability: Object.fromEntries(Object.entries(a).map(([r, x]) => [r, { count: x.slots.length, noneFit: x.noneFit }])),
+          resetPending: Boolean(this.resetAllowed[e.id]),
+        };
+      }),
+    };
+  }
+
+  participants(roundNo) {
+    const slotMode = roundNo <= this.cfg.rules.slotRounds;
+    return [...this.reg.byId.values()].filter(e => e.active).map(e => ({ id: e.id, section: e.section, slots: slotMode ? (this.avail[e.id]?.[roundNo]?.slots || []) : [] }));
+  }
+
+  async draft(body, now, nameOf) {
+    const last = this.t.rounds.at(-1);
+    const roundNo = last && last.status === 'draft' ? last.no : (last ? last.no + 1 : 1);
+    const seed = body?.seed || randomHex(6);
+    const r = draftRound(this.t, { participants: this.participants(roundNo), seed, now });
+    if (!r.ok) return json(r, 409);
+    // 3.–5. turlar: önce puanla eşleştirilir, sonra öğretmenin açtığı ilk saat önerilir.
+    if (!r.round.slotMode) {
+      const first = (this.slots[roundNo] || [])[0];
+      for (const p of r.round.pairing.pairs) { p.slot = first ? first.id : null; p.alternatives = (this.slots[roundNo] || []).slice(1).map(s => s.id); }
+    }
+    this.audit('draftRound', { round: roundNo, draftVersion: r.round.draftVersion, seed }, now);
+    await this.saveCore();
+    return json({ ok: true, round: this.draftView(r.round, nameOf) });
+  }
+
+  draftView(round, nameOf) {
+    return {
+      no: round.no, draftVersion: round.draftVersion, seed: round.seed, slotMode: round.slotMode, feasibility: round.feasibility,
+      pairs: round.pairing.pairs.map(p => ({ ...p, black: nameOf(p.blackId), white: nameOf(p.whiteId), slotLabel: p.slot ? this.slotLabelOf(round.no, p.slot) : null })),
+      bye: round.pairing.bye ? nameOf(round.pairing.bye) : null,
+      unpaired: round.pairing.unpaired.map(id => ({ id, ...nameOf(id) })),
+      reasons: round.pairing.reasons,
+    };
+  }
+
+  async publish(body, now) {
+    const roundNo = Number(body.round);
+    const round = this.t.rounds.find(x => x.no === roundNo);
+    if (round?.status === 'draft' && round.pairing.pairs.some(p => !p.slot)) return fail(409, 'NO_SLOT', { message: 'Her masa için bir başlangıç saati gerekli.' });
+    const slotsById = Object.fromEntries((this.slots[roundNo] || []).map(s => [s.id, s]));
+    const pairSlot = new Map((round?.pairing.pairs || []).map(p => [p.table, p.slot]));
+    const r = publishRound(this.t, roundNo, Number(body.draftVersion), { now });
+    if (!r.ok) return json(r, 409);
+    for (const mt of r.matches) {
+      if (this.matches[mt.id]) continue;
+      const publicId = randomHex(9);
+      const slot = slotsById[pairSlot.get(mt.table) || mt.slot];
+      this.matches[mt.id] = { publicId, round: mt.round, table: mt.table, blackId: mt.blackId, whiteId: mt.whiteId, slot: slot?.id || null, scheduledAt: slot?.startsAt ?? now, confirmed: {}, summary: null };
+      this.publicIndex[publicId] = mt.id;
+    }
+    await this.saveCore();
+    // Masaları aç. Tekrar yayında eksik kalanlar yeniden denenir; init tekrarı etkisizdir.
+    const results = await Promise.all(r.matches.map(mt => this.initMatch(mt.id)));
+    return json({ ok: true, duplicate: Boolean(r.duplicate), matches: r.matches.map(m => m.id), bye: r.bye, opened: results.filter(Boolean).length });
+  }
+
+  async initMatch(matchId) {
+    const m = this.matches[matchId];
+    const nick = id => this.reg.byId.get(id)?.nickname || '';
+    const stub = this.env.MATCH.get(this.env.MATCH.idFromName(matchId));
+    const res = await stub.fetch('https://do/init', {
+      method: 'POST',
+      body: JSON.stringify({
+        meta: { matchId, tournamentId: this.cfg.id, publicId: m.publicId, nicknames: { 1: nick(m.blackId), 2: nick(m.whiteId) }, slotLabel: slotLabel(m.scheduledAt) },
+        spec: { id: matchId, round: m.round, table: m.table, blackId: m.blackId, whiteId: m.whiteId, scheduledAt: m.scheduledAt, rules: this.cfg.rules },
+      }),
+    });
+    return res.ok;
+  }
+
+  teacherLive(now, nameOf) {
+    const rank = s => (!s ? 5 : s.referee?.requested && s.phase !== 'finished' ? 0 : s.noShow && s.phase === 'scheduled' ? 1 : s.phase === 'counting' || s.phase === 'review' ? 2 : s.phase === 'playing' ? 3 : s.phase === 'scheduled' ? 4 : 6);
+    const rows = Object.entries(this.matches).map(([matchId, m]) => ({
+      matchId, round: m.round, table: m.table, scheduledAt: m.scheduledAt, slotLabel: slotLabel(m.scheduledAt),
+      black: nameOf(m.blackId).name, white: nameOf(m.whiteId).name, blackNick: nameOf(m.blackId).nickname, whiteNick: nameOf(m.whiteId).nickname, confirmed: m.confirmed, summary: m.summary,
+    }));
+    const current = Math.max(0, ...rows.map(r => r.round));
+    const cur = rows.filter(r => r.round === current).sort((a, b) => rank(a.summary) - rank(b.summary) || a.table - b.table);
+    const count = ph => cur.filter(r => (r.summary?.phase || 'scheduled') === ph).length;
+    return {
+      serverNow: now, round: current, status: this.t.status,
+      counts: { waiting: count('scheduled'), playing: count('playing'), counting: count('counting') + count('review'), referee: cur.filter(r => r.summary?.referee?.requested && r.summary.phase !== 'finished').length, finished: count('finished') },
+      tables: cur,
+      unpaired: (this.t.rounds.find(x => x.no === current)?.unpaired || []).map(id => nameOf(id)),
+    };
+  }
+}
+
+function bearer(request) {
+  const h = request.headers.get('Authorization') || '';
+  return h.startsWith('Bearer ') ? h.slice(7).trim() : null;
+}

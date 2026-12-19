@@ -1,0 +1,14 @@
+{
+  "name": "antalyago-turnuva-server",
+  "private": true,
+  "type": "module",
+  "description": "Okul turnuvası: Cloudflare Worker + Durable Objects (yalnız yerel geliştirme)",
+  "scripts": {
+    "dev": "wrangler dev --local --port 8787",
+    "secrets": "node scripts/make-dev-vars.mjs",
+    "e2e": "node test/e2e.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.176.0"
+  }
+}

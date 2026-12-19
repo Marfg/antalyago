@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <script>(function(){var t="light";try{var s=localStorage.getItem("antalyago-theme");if(s==="light"||s==="dark")t=s}catch(e){}document.documentElement.dataset.theme=t}())</script>
+  <title>Okul turnuvası · AntalyaGo</title>
+  <!-- Pilot: arama motorlarına kapalı; site menüsüne henüz bağlı değil. -->
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" type="image/png" href="/assets/images/logo-rozet-96.png">
+  <link rel="stylesheet" href="styles/design-system.css">
+  <link rel="stylesheet" href="styles/theme-compat.css">
+  <link rel="stylesheet" href="styles/tournament.css">
+</head>
+<body class="page-shell tn-body">
+  <a class="skip-link" href="#tn-app">İçeriğe geç</a>
+  <header class="tn-header">
+    <a class="site-brand" href="index.html" aria-label="AntalyaGo ana sayfa">
+      <img src="assets/images/logo-120.png" alt="" width="32" height="32">
+      <span>AntalyaGo</span>
+    </a>
+    <a class="tn-header-link" href="#">Okul turnuvası</a>
+    <button class="theme-toggle" data-theme-toggle type="button" aria-pressed="false" aria-label="Gece temasına geç">Gece</button>
+  </header>
+  <main id="tn-app" class="tn-app" tabindex="-1">
+    <p class="tn-note">Yükleniyor…</p>
+  </main>
+  <noscript><p class="tn-error">Turnuva sayfası JavaScript gerektirir.</p></noscript>
+  <script type="module">
+    import('./views/tournament/app.js').catch(error => {
+      console.error(error);
+      document.getElementById('tn-app').textContent = 'Turnuva sayfası açılamadı. Sayfayı yenileyip tekrar dene.';
+    });
+  </script>
+  <script type="module" src="core/theme.js"></script>
+</body>
+</html>

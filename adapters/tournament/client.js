@@ -1,0 +1,129 @@
+/**
+ * adapters/tournament/client.js
+ *
+ * Turnuva sunucusuyla konuşan tek katman: oturum, komutlar, canlı bağlantı,
+ * yeniden bağlanma ve abonelik temizliği. Görünümler sunucuyu doğrudan
+ * çağırmaz. Belirteç yalnız bu cihazda (localStorage) durur; "Çıkış yap"
+ * hem sunucudaki oturumu hem yerel kaydı siler (ortak cihaz).
+ */
+
+const TOKEN_KEY = 'antalyago-turnuva-oturum';
+
+/** API adresi: ?api= > <html data-turnuva-api> > yerelde 127.0.0.1:8787. */
+export function apiBase() {
+  const q = new URLSearchParams(location.search).get('api');
+  if (q && /^https?:\/\/[^/]+$/.test(q)) return q;
+  const attr = document.documentElement.dataset.turnuvaApi;
+  if (attr) return attr;
+  if (['localhost', '127.0.0.1'].includes(location.hostname)) return 'http://127.0.0.1:8787';
+  return null;
+}
+
+function store() { try { return window.localStorage; } catch { return null; } }
+
+export const session = {
+  get token() { return store()?.getItem(TOKEN_KEY) || null; },
+  set(token, role) { store()?.setItem(TOKEN_KEY, JSON.stringify({ token, role })); },
+  read() { try { return JSON.parse(store()?.getItem(TOKEN_KEY) || 'null'); } catch { return null; } },
+  clear() { store()?.removeItem(TOKEN_KEY); },
+};
+
+export class ApiError extends Error {
+  constructor(status, data) {
+    super(data?.message || data?.reason || `HTTP ${status}`);
+    this.status = status;
+    this.data = data;
+  }
+}
+
+export function createClient(base = apiBase()) {
+  const auth = () => session.read()?.token;
+
+  async function request(method, path, body) {
+    if (!base) throw new ApiError(0, { message: 'Turnuva sunucusu bu sitede henüz açık değil.' });
+    const headers = { 'content-type': 'application/json' };
+    const token = auth();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let res;
+    try {
+      res = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    } catch {
+      throw new ApiError(0, { message: 'Sunucuya ulaşılamadı. Bağlantını kontrol et.' });
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && token) session.clear();
+    if (!res.ok) throw new ApiError(res.status, data);
+    return data;
+  }
+
+  const get = path => request('GET', path);
+  const post = (path, body = {}) => request('POST', path, body);
+  const rid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+
+  return {
+    base,
+    info: () => get('/api/info'),
+    live: () => get('/api/live'),
+    watch: publicId => get(`/api/watch/${encodeURIComponent(publicId)}`),
+    async register(data) { const r = await post('/api/register', data); session.set(r.token, 'player'); return r; },
+    async login(schoolNo, pin) { const r = await post('/api/login', { schoolNo, pin }); session.set(r.token, 'player'); return r; },
+    async resetPin(data) { const r = await post('/api/reset-pin', data); session.set(r.token, 'player'); return r; },
+    async teacherLogin(password, code) { const r = await post('/api/teacher/login', { password, code }); session.set(r.token, 'teacher'); return r; },
+    async logout() { try { await post('/api/logout'); } catch { /* yine de yerelde sil */ } session.clear(); },
+    me: () => get('/api/me'),
+    saveAvailability: (round, slots, noneFit) => post('/api/availability', { round, slots, noneFit }),
+    requestReschedule: (matchId, note) => post('/api/reschedule', { matchId, note }),
+    confirmTime: matchId => post('/api/confirm-time', { matchId }),
+
+    matchView: id => get(`/api/match/${id}/view`),
+    command: (id, type, args = {}) => post(`/api/match/${id}/command`, { type, requestId: rid(), ...args }),
+    chat: (id, phraseId) => post(`/api/match/${id}/chat`, { messageId: rid(), phraseId }),
+    mute: (id, on) => post(`/api/match/${id}/chat/mute`, { on }),
+    report: (id, seq, reason) => post(`/api/match/${id}/chat/report`, { seq, reason }),
+    disableChat: id => post(`/api/match/${id}/chat/disable`),
+
+    teacher: {
+      entries: () => get('/api/teacher/entries'),
+      setRegistration: open => post('/api/teacher/registration', { open }),
+      verify: (entryId, verified, active) => post('/api/teacher/verify', { entryId, verified, active }),
+      resetPin: entryId => post('/api/teacher/reset-pin', { entryId }),
+      slots: (round, startsAt) => post('/api/teacher/slots', { round, startsAt }),
+      draft: seed => post('/api/teacher/draft', seed ? { seed } : {}),
+      swapColors: (round, table, note) => post('/api/teacher/swap-colors', { round, table, note }),
+      publish: (round, draftVersion) => post('/api/teacher/publish', { round, draftVersion }),
+      live: () => get('/api/teacher/live'),
+      close: (round, acceptUnfinished, note) => post('/api/teacher/close', { round, acceptUnfinished, note }),
+      standings: () => get('/api/teacher/standings'),
+      reports: () => get('/api/teacher/reports'),
+      reschedules: () => get('/api/teacher/reschedules'),
+      async csv() {
+        const res = await fetch(`${base}/api/teacher/standings.csv`, { headers: { Authorization: `Bearer ${auth()}` } });
+        if (!res.ok) throw new ApiError(res.status, {});
+        return res.text();
+      },
+    },
+
+    /**
+     * Canlı abonelik. Kopunca artan beklemeyle yeniden bağlanır; dönen
+     * fonksiyon aboneliği ve zamanlayıcıları temizler.
+     */
+    subscribe(path, onState, onStatus = () => {}) {
+      let ws = null, closed = false, retry = 0, timer = null, ping = null;
+      const url = base.replace(/^http/, 'ws') + path;
+      const open = () => {
+        const token = auth();
+        ws = token && path.startsWith('/api/match/') ? new WebSocket(url, ['agt.v1', token]) : new WebSocket(url);
+        ws.addEventListener('open', () => { retry = 0; onStatus('open'); ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 25000); });
+        ws.addEventListener('message', e => { if (e.data === 'pong') return; const m = JSON.parse(e.data); if (m.type === 'state') onState(m.view); });
+        ws.addEventListener('close', () => {
+          clearInterval(ping);
+          if (closed) return;
+          onStatus('reconnecting');
+          timer = setTimeout(open, Math.min(15000, 500 * 2 ** retry++));
+        });
+      };
+      open();
+      return () => { closed = true; clearTimeout(timer); clearInterval(ping); try { ws?.close(); } catch { /* */ } };
+    },
+  };
+}
