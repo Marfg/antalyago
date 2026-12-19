@@ -1,0 +1,303 @@
+/**
+ * tests/verify-tournament.mjs
+ * npm run test-tournament-browser
+ *
+ * Okul turnuvası sayfası gerçek tarayıcıda, gerçek yerel sunucuya karşı.
+ * Deneme kendi Wrangler sunucusunu geçici bir durum klasörüyle açar, işi
+ * bitince kapatır ve klasörü siler. Üretime, ağa ya da gerçek veriye dokunmaz;
+ * tüm öğrenciler kurgusaldır.
+ *
+ * Önce: `cd server && npm install && npm run secrets` (bir kez).
+ *
+ * Akış (telefon boyutu 375×812):
+ *   kayıt sihirbazı (şifre uyuşmazlığı dahil) → öğretmen parola + TOTP girişi →
+ *   eşleşme ve yayın → rakibin tekrar girişi → saat randevuda kendiliğinden
+ *   başlar → hamleler iki ekrana da düşer → hazır sohbet ve okunmamış rozeti →
+ *   girişsiz izleyici ad görmez → öğretmen gerçek adı görür → iki pas, sayım,
+ *   iki onay → sonuç karta düşer. Hiçbir sayfada konsol hatası olmamalı.
+ */
+import { chromium } from 'playwright-core';
+import { spawn, spawnSync } from 'node:child_process';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SERVER = path.join(ROOT, 'server');
+const PORT = Number(process.env.TOURNAMENT_PORT || 8788);
+const API = `http://127.0.0.1:${PORT}`;
+const SITE_PORT = PORT + 1;
+const SITE = `http://127.0.0.1:${SITE_PORT}`;    // sunucuya --var ile izinli kaynak olarak verilir
+const PAGE = `${SITE}/turnuva.html?api=${encodeURIComponent(API)}`;
+const PHONE = { width: 375, height: 812 };
+
+let passed = 0, failed = 0, aborted = false;
+const openPages = new Map();
+const assert = (value, message) => { if (!value) throw new Error(message); };
+async function test(name, fn) {
+  if (aborted) { console.log('  -', name, '(atlandı)'); return; }
+  try { await fn(); console.log('  ✓', name); passed++; }
+  catch (error) {
+    console.error('  ✗', name, '-', error.message.split('\n')[0]); failed++; aborted = true;
+    // Hata anındaki ekranlar: neyin görünmediğini anlamak için.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agt-hata-'));
+    for (const [label, page] of openPages) await page.screenshot({ path: path.join(dir, `${label}.png`), fullPage: true }).catch(() => {});
+    console.error('    ekran görüntüleri:', dir);
+    if (problems.length) console.error('    konsol:', problems.slice(0, 5).join(' | '));
+  }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ── Yerel sunucu ── */
+
+const varsFile = path.join(SERVER, '.dev.vars');
+if (!fs.existsSync(path.join(SERVER, 'node_modules', 'wrangler'))) {
+  console.error('server/node_modules yok: önce `cd server && npm install`.');
+  process.exit(1);
+}
+if (!fs.existsSync(varsFile)) spawnSync(process.execPath, [path.join(SERVER, 'scripts', 'make-dev-vars.mjs')], { stdio: 'inherit' });
+const vars = Object.fromEntries(fs.readFileSync(varsFile, 'utf8').split(/\r?\n/).filter(l => l.includes('=') && !l.startsWith('#'))
+  .map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+globalThis.crypto ??= (await import('node:crypto')).webcrypto;
+const { totpAt } = await import('../server/src/crypto.js');
+
+const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agt-tarayici-'));
+const wranglerBin = path.join(SERVER, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
+/* Sayfa dosyalarını gerçek bir yerel sunucu verir: tarayıcı yerel ağ izinlerini gerçek koşulda uygular. */
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.mjs': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const site = http.createServer((req, res) => {
+  const file = path.join(ROOT, decodeURIComponent(new URL(req.url, SITE).pathname));
+  if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404).end(); return; }
+  res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-store' });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise(r => site.listen(SITE_PORT, '127.0.0.1', r));
+
+const wrangler = spawn(process.execPath, [wranglerBin, 'dev', '--local', '--port', String(PORT), '--inspector-port', String(PORT + 1000), '--persist-to', stateDir, '--var', `ALLOWED_ORIGINS:${SITE}`],
+  { cwd: SERVER, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+let serverLog = '';
+wrangler.stdout.on('data', d => { serverLog += d; });
+wrangler.stderr.on('data', d => { serverLog += d; });
+
+function stopServer() {
+  site.close();
+  if (wrangler.exitCode === null) {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(wrangler.pid), '/T', '/F'], { stdio: 'ignore' });
+    else wrangler.kill('SIGTERM');
+  }
+  try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch { /* kilitliyse shutdown yeniden dener */ }
+}
+process.on('exit', stopServer);
+
+/** Sunucuyu kapatır, süreç gerçekten çıkana dek bekler, sonra geçici durumu siler (Windows dosya kilidi). */
+async function shutdown() {
+  const exited = wrangler.exitCode !== null ? Promise.resolve() : new Promise(r => wrangler.once('exit', r));
+  stopServer();
+  await Promise.race([exited, sleep(5000)]);
+  for (let i = 0; i < 40 && fs.existsSync(stateDir); i++) {
+    try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch { await sleep(250); }
+  }
+  if (fs.existsSync(stateDir)) console.error('Geçici durum klasörü silinemedi:', stateDir);
+}
+
+async function call(method, p, { token, body } = {}) {
+  const headers = { 'content-type': 'application/json', Origin: SITE };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(API + p, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  if (!res.ok) throw new Error(`${method} ${p} → ${res.status} ${text.slice(0, 200)}`);
+  return data;
+}
+
+for (let i = 0; i < 60; i++) {
+  try { if ((await fetch(`${API}/api/info`, { headers: { Origin: SITE } })).ok) break; } catch { /* henüz açılmadı */ }
+  if (wrangler.exitCode !== null) break;
+  await sleep(1000);
+}
+try { await call('GET', '/api/info'); }
+catch { console.error('Yerel sunucu açılmadı.\n', serverLog.slice(-2000)); stopServer(); process.exit(1); }
+
+/* ── Tarayıcı ── */
+
+const browser = await chromium.launch({ headless: true });
+const problems = [];
+
+async function open(label, { viewport = PHONE, hash = '' } = {}) {
+  const ctx = await browser.newContext({ viewport, locale: 'tr-TR', timezoneId: 'Europe/Istanbul' });
+  const page = await ctx.newPage();
+  openPages.set(label, page);
+  page.on('pageerror', e => problems.push(`${label}: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource: the server responded with a status of 40[134]/.test(m.text())) problems.push(`${label}: ${m.text()}`); });
+  await page.goto(`${PAGE}${hash ? `#${hash}` : ''}`, { waitUntil: 'domcontentloaded' });
+  return { ctx, page };
+}
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const stones = (page, cls) => page.locator(`.tn-boardhost:not(.tn-small-board) g.tb-stone.${cls}`);
+const point = (page, coord) => page.locator(`rect.tb-hit[aria-label="${coord}"]`);
+
+/* ── Kurgusal veri ── */
+
+const CAN = { name: 'Can Demir', schoolNo: '0104', section: '8-A', pin: '4321' };
+const OTHERS = [
+  { name: 'Ayşe Kaya', schoolNo: '0101', section: '5-A', pin: '1357' },
+  { name: 'Mert Yılmaz', schoolNo: '0102', section: '6-B', pin: '2468' },
+  { name: 'Zeynep Tunç', schoolNo: '0103', section: '7-A', pin: '9753' },
+];
+const ALL = [CAN, ...OTHERS];
+const START_IN_MS = 40_000;
+
+console.log(`\nTurnuva sayfası · tarayıcı · ${API}`);
+
+const loginCounter = Math.floor(Date.now() / 30000);
+const teacherToken = (await call('POST', '/api/teacher/login', { body: { password: vars.TEACHER_DEV_PASSWORD, code: await totpAt(vars.TEACHER_TOTP_SECRET, loginCounter) } })).token;
+const startsAt = Date.now() + START_IN_MS;
+await call('POST', '/api/teacher/slots', { token: teacherToken, body: { round: 1, startsAt: [startsAt] } });
+await call('POST', '/api/teacher/slots', { token: teacherToken, body: { round: 2, startsAt: [startsAt + 3 * 3600_000] } });
+
+const can = await open('Can');
+
+await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı uyarılır; kart açılır', async () => {
+  const { page } = can;
+  await button(page, 'Turnuvaya katıl').click();
+  await page.locator('#tn-name').fill(CAN.name);
+  await page.locator('#tn-no').fill(CAN.schoolNo);
+  await button(page, CAN.section).click();
+  await button(page, 'Devam').click();
+  await page.getByRole('heading', { name: 'Ne zaman oynayabilirsin?' }).waitFor();
+  for (const card of [0, 1]) await page.locator('section.tn-card').nth(card).locator('.tn-chips button.tn-chip').first().click();
+  assert(await page.locator('button.tn-chip[aria-pressed="true"]').count() === 2, 'iki turda da saat seçilmeli');
+  await button(page, 'Devam').click();
+  await page.locator('#tn-pin').fill(CAN.pin);
+  await page.locator('#tn-pin2').fill('4322');
+  await button(page, 'Kartımı oluştur').click();
+  await page.getByText('Şifreler aynı değil').waitFor();
+  await page.locator('#tn-pin2').fill(CAN.pin);
+  await button(page, 'Kartımı oluştur').click();
+  await page.getByRole('heading', { name: CAN.name }).waitFor();
+  assert(await page.getByText(`${CAN.section} · turnuva adın:`).count() === 1, 'kartta şube ve takma ad yok');
+  assert(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes(CAN.pin), 'şifre tarayıcıda saklanmamalı');
+});
+
+const info = await call('GET', '/api/info');
+for (const s of OTHERS) {
+  await call('POST', '/api/register', { body: { ...s, pinRepeat: s.pin, availability: { 1: { slots: [info.slots[1][0].id] }, 2: { slots: [info.slots[2][0].id] } } } });
+}
+
+const teacher = await open('Öğretmen', { viewport: { width: 1280, height: 900 }, hash: 'ogretmen' });
+
+await test('öğretmen: parola + doğrulama koduyla girer, eşleşmeyi oluşturup yayınlar', async () => {
+  const { page } = teacher;
+  await page.locator('#tn-tpw').fill(vars.TEACHER_DEV_PASSWORD);
+  await page.locator('#tn-tcode').fill(await totpAt(vars.TEACHER_TOTP_SECRET, loginCounter + 1));   // kod tekrarı reddedilir: bir sonraki adım
+  await button(page, 'Gir').click();
+  await page.getByRole('heading', { name: 'Öğretmen', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Tur yönetimi' }).click();
+  await button(page, 'Eşleşme oluştur').click();
+  await page.locator('table.tn-table tbody tr').nth(1).waitFor();
+  assert(await page.locator('table.tn-table tbody tr').count() === 2, 'iki masa beklenirdi');
+  await button(page, '1. turu yayınla').click();
+  await page.getByText(/1\. tur · bekleyen/).waitFor();
+  assert(await page.locator('a.tn-tablecard').count() === 2, 'canlı listede iki masa olmalı');
+});
+
+let table, canColor, rival, rivalPlayer;
+await test('rakip "Kartıma gir" ile döner; kart masa, renk ve rakibin takma adını gösterir', async () => {
+  const live = await call('GET', '/api/teacher/live', { token: teacherToken });
+  table = live.tables.find(t => t.black === CAN.name || t.white === CAN.name);
+  assert(table, 'Can için masa yok');
+  canColor = table.black === CAN.name ? 'black' : 'white';
+  const rivalName = canColor === 'black' ? table.white : table.black;
+  rivalPlayer = OTHERS.find(s => s.name === rivalName);
+  rival = await open('Rakip');
+  const { page } = rival;
+  await button(page, 'Kartıma gir').click();
+  await page.locator('#tn-lno').fill(rivalPlayer.schoolNo);
+  await page.locator('#tn-lpin').fill(rivalPlayer.pin);
+  await button(page, 'Gir').click();
+  await page.getByRole('heading', { name: rivalPlayer.name }).waitFor();
+  await page.getByText(`${canColor === 'black' ? 'Beyaz' : 'Siyah'} oynuyorsun`).waitFor();
+  await page.getByText(`Masa ${table.table}`).first().waitFor();
+  await can.page.reload();
+  await can.page.getByText(`${canColor === 'black' ? 'Siyah' : 'Beyaz'} oynuyorsun`).waitFor();
+  await can.page.getByText(`Rakibin: ${canColor === 'black' ? table.whiteNick : table.blackNick}`).waitFor();
+});
+
+let black, white;
+await test('kimse "Hazırım" demeden saat randevu saatinde kendiliğinden başlar', async () => {
+  for (const p of [can.page, rival.page]) await button(p, 'Maçıma git').click();
+  [black, white] = canColor === 'black' ? [can.page, rival.page] : [rival.page, can.page];
+  await black.getByText(/Başlangıç:/).waitFor();
+  assert(await button(black, 'Hazırım').count() === 1, 'bekleme ekranında Hazırım düğmesi olmalı');
+  await black.getByText(/randevu saatinde kendiliğinden başlar/).waitFor();
+  await black.getByText('Sıra sende (Siyah).').waitFor({ timeout: START_IN_MS + 30_000 });
+  await white.getByText("Sıra Siyah'ta.").waitFor();
+  assert(Date.now() >= startsAt, 'saat randevudan önce başladı');
+});
+
+await test('hamleler iki ekrana da düşer; sırası olmayan oynayamaz', async () => {
+  await point(black, 'E5').click();
+  await stones(white, 'tb-b').first().waitFor();
+  await white.getByText('Son hamle: Siyah E5').waitFor();
+  assert(await point(black, 'D4').count() === 0, 'sırası geçen oyuncunun tahtası dokunmaya kapalı olmalı');
+  await point(white, 'C3').click();
+  await stones(black, 'tb-w').first().waitFor();
+  await black.getByText('Sıra sende (Siyah).').waitFor();
+  assert(await stones(black, 'tb-b').count() === 1 && await stones(black, 'tb-w').count() === 1, 'tahtada bir siyah bir beyaz taş olmalı');
+});
+
+await test('hazır sohbet: ileti rakibe gider; kapalı sohbette okunmamış rozeti çıkar', async () => {
+  await black.locator('button.tn-chattoggle').click();
+  await button(black, 'Merhaba!').click();
+  await black.locator('.tn-msgs li.tn-mine').filter({ hasText: 'Merhaba!' }).waitFor();
+  await white.locator('button.tn-chattoggle', { hasText: '1 yeni' }).waitFor();
+  await white.locator('button.tn-chattoggle').click();
+  await white.locator('.tn-msgs li.tn-theirs').filter({ hasText: 'Merhaba!' }).waitFor();
+  assert(await white.locator('button.tn-chattoggle', { hasText: 'yeni' }).count() === 0, 'açılınca rozet kalkmalı');
+});
+
+await test('girişsiz izleyici masayı canlı izler; ad, takma ad ve sohbet görmez', async () => {
+  const spectator = await open('İzleyici', { hash: 'izle' });
+  const { page } = spectator;
+  await page.locator('a.tn-tablecard', { hasText: `Masa ${table.table}` }).click();
+  await page.getByRole('heading', { name: `Masa ${table.table} · Siyah – Beyaz` }).waitFor();
+  await stones(page, 'tb-w').first().waitFor();
+  const text = await page.locator('body').innerText();
+  for (const secret of [...ALL.map(s => s.name), table.blackNick, table.whiteNick, 'Merhaba!']) assert(!text.includes(secret), `izleyici görmemeli: ${secret}`);
+  await spectator.ctx.close();
+});
+
+await test('öğretmenin maç ekranında gerçek ad ve şube görünür', async () => {
+  const { page } = teacher;
+  await page.locator('a.tn-tablecard', { hasText: `Masa ${table.table}` }).click();
+  await page.getByRole('heading', { name: 'Hamle inceleme' }).waitFor();
+  const blackEntry = ALL.find(s => s.name === table.black);
+  await page.getByText(`${blackEntry.name} · ${blackEntry.section} (${table.blackNick})`).waitFor();
+  assert(await page.locator('.tn-chat:not([hidden])').count() === 0, 'öğretmen sohbet panelini görmemeli');
+});
+
+await test('iki pas → sayım; iki taraf onaylayınca sonuç karta ve öğretmene düşer', async () => {
+  await button(black, 'Pas').click();
+  await white.getByText('Son hamle: Siyah pas').waitFor();
+  await button(white, 'Pas').click();
+  for (const p of [black, white]) await p.getByText(/Sayım: ölü taşlara dokunarak/).waitFor();
+  await button(black, 'Sayımı onayla').click();
+  await white.getByText('Onay: Siyah ✓ · Beyaz —').waitFor();
+  await button(white, 'Sayımı onayla').click();
+  for (const p of [black, white]) await p.getByText(/kazandı \(sayımla\)/).waitFor();
+  await teacher.page.getByText(/kazandı \(sayımla\)/).first().waitFor();
+  await button(can.page, 'Kartıma dön').click();
+  await can.page.getByText(/1\. tur: (Siyah|Beyaz), rakip .+ — (kazandın|kaybettin) \(sayımla\)/).waitFor();
+  assert(await can.page.locator('.tn-chat').count() === 0, 'kartta sohbet kalmamalı');
+});
+
+await test('hiçbir sayfada konsol ya da sayfa hatası yok', async () => {
+  assert(problems.length === 0, problems.slice(0, 3).join(' | '));
+});
+
+await browser.close();
+await shutdown();
+console.log(`\nToplam: ${passed + failed}  ✓ ${passed}  ✗ ${failed}`);
+if (failed) { console.error('\nSunucu günlüğünün sonu:\n', serverLog.slice(-1500)); process.exit(1); }

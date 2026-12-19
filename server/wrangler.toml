@@ -1,0 +1,24 @@
+# Okul turnuvası sunucusu. Şimdilik YALNIZ yerel geliştirme: `npm run dev`.
+# Hesap, dağıtım, DNS ve ücretli plan bu aşamanın dışında.
+name = "antalyago-turnuva"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = false
+send_metrics = false
+
+[[durable_objects.bindings]]
+name = "TOURNAMENT"
+class_name = "TournamentObject"
+
+[[durable_objects.bindings]]
+name = "MATCH"
+class_name = "MatchObject"
+
+# Ücretsiz planda yalnız SQLite tabanlı Durable Objects kullanılabilir.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TournamentObject", "MatchObject"]
+
+[vars]
+TOURNAMENT_ID = "pilot"
+ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
