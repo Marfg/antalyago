@@ -14,7 +14,7 @@
  * gönderir, geri sayım ekranda yapılır.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createMatch, applyCommand, tick, publicView, nextAlarm, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js';
+import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js';
 import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js';
 import { BLACK, WHITE, colorName, xyOf } from '../../core/tournament/rules.js';
 import { remainingAt } from '../../core/tournament/clock.js';
@@ -167,6 +167,7 @@ export class MatchObject extends DurableObject {
       version: m.version,
       scheduledAt: m.scheduledAt,
       slotLabel: this.meta.slotLabel || null,
+      autoStart: m.autoStart !== false,
       ready: { black: m.ready[BLACK], white: m.ready[WHITE] },
       paused: m.paused,
       refereeRequested: m.referee.requested,
@@ -295,10 +296,9 @@ export class MatchObject extends DurableObject {
   async schedule(now) {
     const m = this.match;
     const times = [];
-    if (m.phase === 'scheduled') {
-      if (now < m.scheduledAt) times.push(m.scheduledAt);
-      if (!m.noShowNotified) times.push(m.scheduledAt + m.rules.noShowWaitMinutes * 60000);
-    }
+    if (m.phase === 'scheduled' && now < m.scheduledAt) times.push(m.scheduledAt);
+    const noShow = noShowAt(m);
+    if (noShow !== null) times.push(noShow);
     const flag = nextAlarm(m);
     if (flag !== null && !m.paused) times.push(flag);
     if (this.meta.reportPending) times.push(now + REPORT_RETRY_MS);

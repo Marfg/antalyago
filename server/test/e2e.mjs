@@ -202,6 +202,17 @@ await step('randevudan önce hazır olunsa da saat randevu saatinde başlar', as
   assert.ok(v.view.serverNow >= v.view.scheduledAt, 'randevu saatinden önce başlamamalı');
 });
 
+await step('kimsenin hazır demediği randevulu masada da saat randevuda başlar', async () => {
+  const live = (await get('/api/teacher/live', { token: teacher })).data;
+  const idle = live.tables.filter(t => t.round === 1 && t.matchId !== matchId);
+  assert.ok(idle.length > 0);
+  for (const t of idle) {
+    assert.equal(t.summary?.phase, 'playing', `masa ${t.table}: ${t.summary?.phase}`);
+    assert.deepEqual(t.summary.ready, { black: false, white: false });
+    assert.equal(t.summary.clock.running, 'black');
+  }
+});
+
 let version;
 await step('başka masanın oyuncusu ve izleyici hamle gönderemez', async () => {
   const v = (await get(`/api/match/${matchId}/view`, { token: blackToken })).data;

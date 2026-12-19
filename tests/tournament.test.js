@@ -189,23 +189,67 @@ test('yalnız saat işleyen tarafa ait: chargeTurn sırası olmayanı reddeder',
 
 /* ── Maç ── */
 console.log('\nMaç');
-test('saat yalnız iki oyuncu hazır ve randevu saati gelince başlar', () => {
+test('saat randevudan önce başlamaz, iki oyuncu hazır olsa bile', () => {
   const m = newMatch();
   applyCommand(m, { type: 'ready', actor: B }, T0 - 5 * MIN);
   applyCommand(m, { type: 'ready', actor: W }, T0 - 4 * MIN);
+  tick(m, T0 - 1);
   assert.equal(m.phase, 'scheduled');
   tick(m, T0);
   assert.equal(m.phase, 'playing');
   assert.equal(m.clock.running, BLACK);
 });
-test('gelmeyen oyuncu: 10 dakika sonra bir kez bildirilir, sonuç otomatik verilmez', () => {
+test('randevulu masada saat, kimse hazır demese de randevu saatinde başlar', () => {
+  const m = newMatch();
+  assert.equal(tick(m, T0).started, true);
+  assert.equal(m.phase, 'playing');
+  assert.equal(m.startedAt, T0);
+  assert.equal(m.clock.running, BLACK);
+});
+test('randevusuz masa iki oyuncu hazır olmadan başlamaz', () => {
+  const m = newMatch({ autoStart: false });
+  applyCommand(m, { type: 'ready', actor: B }, T0);
+  tick(m, T0 + MIN);
+  assert.equal(m.phase, 'scheduled');
+  applyCommand(m, { type: 'ready', actor: W }, T0 + 2 * MIN);
+  assert.equal(m.phase, 'playing');
+  assert.equal(m.startedAt, T0 + 2 * MIN);
+});
+test('gelmeyen oyuncu: 10 dakika sonra bir kez bildirilir, saati işlemeye devam eder', () => {
   const m = newMatch();
   applyCommand(m, { type: 'ready', actor: B }, T0);
   assert.equal(tick(m, T0 + 9 * MIN).noShow, null);
   assert.deepEqual(tick(m, T0 + 10 * MIN).noShow, ['white']);
   assert.equal(tick(m, T0 + 11 * MIN).noShow, null);
-  assert.equal(m.phase, 'scheduled');
+  assert.equal(m.phase, 'playing');
   assert.equal(m.result, null);
+});
+test('gelen oyuncu bildirilmez; hamle yapan gelmiş sayılır', () => {
+  const m = newMatch();
+  tick(m, T0);
+  assert.ok(applyCommand(m, { type: 'play', actor: B, x: 4, y: 4, expectedVersion: m.version }, T0 + MIN).ok);
+  assert.ok(applyCommand(m, { type: 'ready', actor: W }, T0 + 2 * MIN).ok);
+  assert.equal(tick(m, T0 + 10 * MIN).noShow, null);
+});
+test('gelmeyen siyah süresi bitince süreden kaybeder', () => {
+  const m = newMatch();
+  applyCommand(m, { type: 'ready', actor: W }, T0);
+  tick(m, T0);
+  assert.ok(applyCommand(m, { type: 'timeout', actor: SYSTEM }, T0 + 20 * MIN).ok);
+  assert.equal(m.phase, 'finished');
+  assert.deepEqual([m.result.winner, m.result.reason], [WHITE, 'timeout']);
+});
+test('iki oyuncu da gelmezse süre sonucu verilmez: saat durur, öğretmen çağrılır', () => {
+  const m = newMatch();
+  tick(m, T0);
+  const r = applyCommand(m, { type: 'timeout', actor: SYSTEM }, T0 + 20 * MIN);
+  assert.ok(r.ok && r.paused);
+  assert.equal(m.phase, 'playing');
+  assert.equal(m.result, null);
+  assert.ok(m.paused);
+  assert.deepEqual(m.referee.reasons, ['NO_SHOW_BOTH']);
+  assert.equal(applyCommand(m, { type: 'timeout', actor: SYSTEM }, T0 + 21 * MIN).reason, 'STALE_ALARM');
+  assert.ok(applyCommand(m, { type: 'resolve', actor: TEACHER, winner: BLACK, reason: 'forfeit', note: 'iki taraf da gelmedi' }, T0 + 25 * MIN).ok);
 });
 test('aynı maç sürümüne gelen iki hamleden yalnız biri kabul edilir', () => {
   const m = started();

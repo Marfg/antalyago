@@ -260,7 +260,10 @@ SGF işaretler: `TR[...]` = üçgen, `SQ[...]` = kare, `CR[...]` = daire
      reddedilir, daha uzun tekrar reddedilmez, hakeme işaretlenir.
    - **Maç:** `match.js` tek giriş `applyCommand`; renk oturumdaki kimlikten çıkar,
      `requestId` tekrarı etkisizdir, `expectedVersion` eşzamanlı hamleyi eler.
-     Sonuç hiçbir zaman otomatik hükmen verilmez.
+     Sonuç hiçbir zaman otomatik hükmen verilmez. Randevulu masada saat
+     randevu saatinde kendiliğinden başlar (gelmeyenin süresi işler, biterse
+     süreden kaybeder); iki taraf da gelmemişse saat durur ve öğretmen çağrılır
+     (`NO_SHOW_BOTH`). Randevusuz masa (`autoStart:false`) iki "Hazırım" bekler.
    - **Eşleştirme:** `pairing.js` + `matching.js` (Edmonds blossom, en büyük
      ağırlıklı tam eşleştirme). Basit sıralı eşlemeye geri dönme: son çifti
      çıkmaza sokar. Ortak saati olmayan bay almaz, `unpaired` döner.

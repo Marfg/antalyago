@@ -17,7 +17,7 @@ export const DEFAULT_RULES = Object.freeze({
   koRule: 'simple',        // basit ko; daha uzun döngü hakeme gider
   clock: Object.freeze({ initialMs: 20 * 60 * 1000, incrementMs: 10 * 1000 }),
   slotMinutes: 75,         // randevu planlama aralığı; maç bitirme sınırı değildir
-  noShowWaitMinutes: 10,   // sonra öğretmene bildirilir; otomatik hükmen yok
+  noShowWaitMinutes: 10,   // randevudan sonra gelmeyen öğretmene bildirilir; saati zaten işler
   slotRounds: 2,           // ilk iki turda ortak saat aranır
   timezone: 'Europe/Istanbul',
 });

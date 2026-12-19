@@ -5,13 +5,17 @@
  * gelir; sunucudaki maç nesnesi her komutu buradan geçirir. Aynı kod testlerde
  * sabit zamanla çalışır.
  *
- *   scheduled ──(iki oyuncu hazır + randevu saati)──▶ playing
+ *   scheduled ──(randevu saati)──▶ playing        (randevulu masa; gelmeyenin saati işler)
+ *   scheduled ──(iki oyuncu hazır)──▶ playing     (randevusuz masa)
  *   playing ──(iki pas)──▶ counting ──(iki taraf aynı sayımı onaylar)──▶ finished
  *   counting ──(itiraz)──▶ review ──(hakem kararı)──▶ finished
  *   playing ──(terk / süre)──▶ finished
  *
- * Hiçbir sonuç otomatik hükmen verilmez: gelmeyen oyuncu, kopan bağlantı ve
- * itiraz öğretmene bildirilir; kararı `resolve` verir.
+ * Randevulu masada saat randevu saatinde kendiliğinden başlar: gelmeyen
+ * oyuncunun süresi işler, süresi biterse süreden kaybeder. İki taraf da hiç
+ * gelmemişse süre sonucu verilmez; saat durur ve öğretmen çağrılır. Gelmeyen
+ * oyuncu ayrıca öğretmene bildirilir. Kopan bağlantı ve itirazın kararını
+ * `resolve` verir.
  */
 import { BLACK, WHITE, opponent, colorName, createBoard, tryMove, commitMove, commitPass,
   groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js';
@@ -21,10 +25,11 @@ import { createClock, startClock, chargeTurn, isFlagged, stopClock, pauseClock, 
 export const PHASES = Object.freeze(['scheduled', 'playing', 'counting', 'review', 'finished']);
 export const RESULT_REASONS = Object.freeze(['score', 'resign', 'timeout', 'forfeit', 'referee']);
 
-export function createMatch({ id, round, table, blackId, whiteId, scheduledAt, rules }) {
+export function createMatch({ id, round, table, blackId, whiteId, scheduledAt, rules, autoStart = true }) {
   if (rules.boardSize !== 9) throw new Error('BOARD_SIZE_FIXED_9');
   return {
     id, round, table, scheduledAt, rules,
+    autoStart: autoStart !== false,   // false: randevusuz masa, iki oyuncu hazır olunca başlar
     players: { [BLACK]: blackId, [WHITE]: whiteId },
     phase: 'scheduled',
     ready: { [BLACK]: false, [WHITE]: false },
@@ -62,7 +67,8 @@ function finish(match, now, result) {
 }
 
 function maybeStart(match, now) {
-  if (match.phase !== 'scheduled' || !match.ready[BLACK] || !match.ready[WHITE] || now < match.scheduledAt) return false;
+  if (match.phase !== 'scheduled' || now < match.scheduledAt) return false;
+  if (match.autoStart === false && (!match.ready[BLACK] || !match.ready[WHITE])) return false;
   match.phase = 'playing';
   match.startedAt = now;
   startClock(match.clock, BLACK, now);
@@ -74,6 +80,13 @@ function maybeStart(match, now) {
 function settleFlag(match, now) {
   if (match.phase !== 'playing' || !isFlagged(match.clock, now)) return false;
   const loser = match.clock.running;
+  if (!match.ready[BLACK] && !match.ready[WHITE]) {
+    // İki taraf da hiç gelmedi: süreden kazanan yok; saat durur, öğretmen karar verir.
+    if (!match.paused) { pauseClock(match.clock, now); match.paused = true; }
+    if (!match.referee.reasons.includes('NO_SHOW_BOTH')) requestReferee(match, 'NO_SHOW_BOTH');
+    bump(match);
+    return false;
+  }
   finish(match, now, { winner: opponent(loser), reason: 'timeout' });
   return true;
 }
@@ -87,6 +100,7 @@ function requestReferee(match, reason) {
 
 const handlers = {
   ready(match, { color }, now) {
+    if (match.phase === 'playing' && !match.ready[color]) { match.ready[color] = true; bump(match); return ok({ started: false }); }
     if (match.phase !== 'scheduled') return no('NOT_SCHEDULED');
     if (match.ready[color]) return ok({ started: maybeStart(match, now) });
     match.ready[color] = true;
@@ -193,7 +207,9 @@ const handlers = {
 
   /** Sunucu alarmı. Eski ya da yinelenen alarm, gerçekten süre dolmadıysa etkisizdir. */
   timeout(match, _cmd, now) {
-    return settleFlag(match, now) ? ok() : no('STALE_ALARM');
+    const before = match.version;
+    if (settleFlag(match, now)) return ok();
+    return match.version !== before ? ok({ paused: true }) : no('STALE_ALARM');
   },
 
   /* Öğretmen komutları */
@@ -252,6 +268,8 @@ export function applyCommand(match, { type, requestId, actor, ...args }, now) {
   else if (PLAYER_COMMANDS.has(type)) {
     const color = actor?.role === 'player' ? colorOf(match, actor.playerId) : 0;
     response = color ? handler(match, { ...args, color }, now) : no('FORBIDDEN');
+    // Hamle yapan, pas veren ya da terk eden oyuncu gelmiş sayılır.
+    if (color && response.ok && type !== 'ready') match.ready[color] = true;
   } else if (TEACHER_COMMANDS.has(type)) {
     response = actor?.role === 'teacher' ? handler(match, args, now) : no('FORBIDDEN');
   } else if (SYSTEM_COMMANDS.has(type)) {
@@ -262,17 +280,22 @@ export function applyCommand(match, { type, requestId, actor, ...args }, now) {
   return response;
 }
 
-/** Randevudan sonra gelmeyen oyuncu: bir kez öğretmene bildirilecek olayı döndürür. */
+/** Randevuda saati başlatır; gelmeyen oyuncuyu bir kez öğretmene bildirilecek olay olarak döndürür. */
 export function tick(match, now) {
   const started = maybeStart(match, now);
   const waitMs = match.rules.noShowWaitMinutes * 60 * 1000;
-  if (match.phase === 'scheduled' && !match.noShowNotified && now >= match.scheduledAt + waitMs) {
+  if (['scheduled', 'playing'].includes(match.phase) && !match.noShowNotified && now >= match.scheduledAt + waitMs) {
     match.noShowNotified = true;
     const missing = [BLACK, WHITE].filter(c => !match.ready[c]).map(colorName);
-    return { started, noShow: missing };
+    return { started, noShow: missing.length ? missing : null };
   }
   return { started, noShow: null };
 }
+
+/** Bildirim bekleyen gelmeyen oyuncu kontrolünün anı (ms) ya da null. */
+export const noShowAt = match =>
+  ['scheduled', 'playing'].includes(match.phase) && !match.noShowNotified
+    ? match.scheduledAt + match.rules.noShowWaitMinutes * 60 * 1000 : null;
 
 export function scoreOf(match) {
   const { grid, size } = match.board;

@@ -521,14 +521,14 @@ export class TournamentObject extends DurableObject {
       method: 'POST',
       body: JSON.stringify({
         meta: { matchId, tournamentId: this.cfg.id, publicId: m.publicId, nicknames: { 1: nick(m.blackId), 2: nick(m.whiteId) }, slotLabel: slotLabel(m.scheduledAt) },
-        spec: { id: matchId, round: m.round, table: m.table, blackId: m.blackId, whiteId: m.whiteId, scheduledAt: m.scheduledAt, rules: this.cfg.rules },
+        spec: { id: matchId, round: m.round, table: m.table, blackId: m.blackId, whiteId: m.whiteId, scheduledAt: m.scheduledAt, autoStart: Boolean(m.slot), rules: this.cfg.rules },
       }),
     });
     return res.ok;
   }
 
   teacherLive(now, nameOf) {
-    const rank = s => (!s ? 5 : s.referee?.requested && s.phase !== 'finished' ? 0 : s.noShow && s.phase === 'scheduled' ? 1 : s.phase === 'counting' || s.phase === 'review' ? 2 : s.phase === 'playing' ? 3 : s.phase === 'scheduled' ? 4 : 6);
+    const rank = s => (!s ? 5 : s.referee?.requested && s.phase !== 'finished' ? 0 : s.noShow && (s.phase === 'scheduled' || s.phase === 'playing') ? 1 : s.phase === 'counting' || s.phase === 'review' ? 2 : s.phase === 'playing' ? 3 : s.phase === 'scheduled' ? 4 : 6);
     const rows = Object.entries(this.matches).map(([matchId, m]) => ({
       matchId, round: m.round, table: m.table, scheduledAt: m.scheduledAt, slotLabel: slotLabel(m.scheduledAt),
       black: nameOf(m.blackId).name, white: nameOf(m.whiteId).name, blackNick: nameOf(m.blackId).nickname, whiteNick: nameOf(m.whiteId).nickname, confirmed: m.confirmed, summary: m.summary,

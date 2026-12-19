@@ -47,6 +47,8 @@ const turnTr = c => (c === 'black' ? "Sıra Siyah'ta." : "Sıra Beyaz'da.");
 const num = n => String(n).replace('.', ',');
 const scoreTr = sc => (sc ? ` · Siyah ${num(sc.black)} – Beyaz ${num(sc.white)}` : '');
 const reasonTr = { score: 'sayımla', resign: 'terkle', timeout: 'süreyle', forfeit: 'hükmen', referee: 'hakem kararıyla' };
+const helpTr = r => ({ NO_SHOW_BOTH: 'iki oyuncu da gelmedi, saat durdu', REPETITION: 'tekrar eden konum' }[r]
+  || (r.startsWith('DISPUTE_') ? `${colorTr(r.slice(8).toLowerCase())} sayıma itiraz etti` : r));
 const phaseTr = { scheduled: 'Bekliyor', playing: 'Oynanıyor', counting: 'Sayımda', review: 'Hakem bekliyor', finished: 'Bitti' };
 
 const tz = { timeZone: 'Europe/Istanbul' };
@@ -380,9 +382,12 @@ function match(matchId) {
     if (isTeacher) items.push(...teacherMatchActions(v, cmd, matchId, reviewState));
     else if (v.phase === 'scheduled') {
       const mine = v.ready[me];
-      items.push(mine ? h('p', { class: 'tn-ok', text: v.ready[me === 'black' ? 'white' : 'black'] ? 'İkiniz de hazırsınız. Saat randevu saatinde başlar.' : 'Hazırsın. Rakibin bekleniyor.' })
+      const other = v.ready[me === 'black' ? 'white' : 'black'];
+      items.push(mine ? h('p', { class: 'tn-ok', text: v.autoStart ? (other ? 'İkiniz de buradasınız. Saat randevu saatinde başlar.' : 'Hazırsın. Saat randevu saatinde başlar.') : (other ? 'İkiniz de hazırsınız. Saat başlıyor.' : 'Hazırsın. Rakibin bekleniyor.') })
         : btn('Hazırım', () => cmd('ready'), 'tn-btn tn-primary tn-big'),
-      h('p', { class: 'tn-note', text: 'Rakibin 10 dakika içinde gelmezse öğretmenine haber verilir.' }));
+      h('p', { class: 'tn-note', text: v.autoStart
+        ? 'Saat randevu saatinde kendiliğinden başlar; gelmeyen oyuncunun süresi işler. Rakibin 10 dakika içinde gelmezse öğretmenine de haber verilir.'
+        : 'Saat ikiniz de hazır olunca başlar. Rakibin 10 dakika içinde gelmezse öğretmenine haber verilir.' }));
     } else if (v.phase === 'playing') {
       items.push(h('div', { class: 'tn-row' },
         btn('Pas', () => cmd('pass'), 'tn-btn', { disabled: !myTurn }),
@@ -617,7 +622,7 @@ async function teacherLive(body) {
         const help = s?.referee?.requested && s.phase !== 'finished';
         return h('a', { class: `tn-card tn-tablecard${help ? ' tn-help' : ''}`, href: `#mac-${t.matchId}` },
           h('b', { text: `Masa ${t.table} · ${t.black} – ${t.white}` }),
-          h('span', { class: 'tn-note', text: `${phaseTr[s?.phase || 'scheduled']} · ${t.slotLabel}${help ? ' · yardım istiyor' : ''}${s?.noShow && s.phase === 'scheduled' ? ` · gelmeyen: ${s.noShow.missing.map(colorTr).join(', ')}` : ''}` }),
+          h('span', { class: 'tn-note', text: `${phaseTr[s?.phase || 'scheduled']} · ${t.slotLabel}${help ? ' · yardım istiyor' : ''}${s?.noShow && s.phase !== 'finished' ? ` · gelmeyen: ${s.noShow.missing.map(colorTr).join(', ')}` : ''}` }),
           s ? h('span', { text: s.result ? `${colorTr(s.result.winner)} kazandı (${reasonTr[s.result.reason] || ''})` : `Siyah ${fmtClock(s.clock.black)} · Beyaz ${fmtClock(s.clock.white)}${s.lastMove ? ` · son ${s.lastMove.pass ? 'pas' : coordName(s.lastMove.x, s.lastMove.y)}` : ''}` }) : null);
       }),
       d.unpaired.length ? h('p', { class: 'tn-note', text: `Eşleşemeyen: ${d.unpaired.map(u => u.name).join(', ')}` }) : null,
@@ -659,7 +664,7 @@ function teacherMatchActions(v, cmd, matchId, rs) {
   const reason = h('select', { id: 'tn-reason', class: 'tn-input' }, h('option', { value: 'referee', text: 'Hakem kararı' }), h('option', { value: 'forfeit', text: 'Hükmen (oynanmadı)' }), (v.phase === 'counting' || v.phase === 'review') ? h('option', { value: 'score', text: 'İşaretli sayımla' }) : null);
   const note = h('input', { id: 'tn-note', class: 'tn-input', placeholder: 'Gerekçe (zorunlu)' });
   const out = [
-    v.referee?.requested ? h('p', { class: 'tn-error', text: `Yardım istendi: ${v.referee.reasons.join(', ')}` }) : null,
+    v.referee?.requested ? h('p', { class: 'tn-error', text: `Yardım istendi: ${v.referee.reasons.map(helpTr).join(', ')}` }) : null,
     v.noShow ? h('p', { class: 'tn-error', text: `Gelmeyen: ${v.noShow.missing.map(colorTr).join(', ')}` }) : null,
     v.phase === 'playing' ? btn(v.paused ? 'Devam ettir' : 'Teknik nedenle duraklat', () => cmd(v.paused ? 'resume' : 'pause'), 'tn-btn') : null,
     v.phase !== 'finished' ? h('section', { class: 'tn-card' }, h('h2', { text: 'Karar ver' }), winner, reason, note,
