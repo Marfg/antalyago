@@ -21,6 +21,18 @@ export function apiBase() {
 
 function store() { try { return window.localStorage; } catch { return null; } }
 
+/**
+ * Öğrencinin kendi adı: sunucu adı yalnız öğretmen anahtarıyla şifreli tutar,
+ * bu yüzden kartta gösterilecek ad yalnız kayıt olunan cihazda durur.
+ * Çıkışta ve başka bir girişte silinir (ortak cihaz).
+ */
+const NAME_KEY = 'antalyago-turnuva-adim';
+export const myName = {
+  read: () => store()?.getItem(NAME_KEY) || null,
+  set: name => store()?.setItem(NAME_KEY, name),
+  clear: () => store()?.removeItem(NAME_KEY),
+};
+
 export const session = {
   get token() { return store()?.getItem(TOKEN_KEY) || null; },
   set(token, role) { store()?.setItem(TOKEN_KEY, JSON.stringify({ token, role })); },
@@ -65,11 +77,11 @@ export function createClient(base = apiBase()) {
     info: () => get('/api/info'),
     live: () => get('/api/live'),
     watch: publicId => get(`/api/watch/${encodeURIComponent(publicId)}`),
-    async register(data) { const r = await post('/api/register', data); session.set(r.token, 'player'); return r; },
-    async login(schoolNo, pin) { const r = await post('/api/login', { schoolNo, pin }); session.set(r.token, 'player'); return r; },
-    async resetPin(data) { const r = await post('/api/reset-pin', data); session.set(r.token, 'player'); return r; },
+    async register(data, plainName) { const r = await post('/api/register', data); session.set(r.token, 'player'); myName.set(plainName); return r; },
+    async login(schoolNo, pin) { const r = await post('/api/login', { schoolNo, pin }); session.set(r.token, 'player'); myName.clear(); return r; },
+    async resetPin(data) { const r = await post('/api/reset-pin', data); session.set(r.token, 'player'); myName.clear(); return r; },
     async teacherLogin(password, code) { const r = await post('/api/teacher/login', { password, code }); session.set(r.token, 'teacher'); return r; },
-    async logout() { try { await post('/api/logout'); } catch { /* yine de yerelde sil */ } session.clear(); },
+    async logout() { try { await post('/api/logout'); } catch { /* yine de yerelde sil */ } session.clear(); myName.clear(); },
     me: () => get('/api/me'),
     saveAvailability: (round, slots, noneFit) => post('/api/availability', { round, slots, noneFit }),
     requestReschedule: (matchId, note) => post('/api/reschedule', { matchId, note }),
@@ -83,6 +95,8 @@ export function createClient(base = apiBase()) {
     disableChat: id => post(`/api/match/${id}/chat/disable`),
 
     teacher: {
+      key: () => get('/api/teacher/key'),
+      setKey: (publicKey, wrapped) => post('/api/teacher/key', { publicKey, wrapped }),
       entries: () => get('/api/teacher/entries'),
       setRegistration: open => post('/api/teacher/registration', { open }),
       verify: (entryId, verified, active) => post('/api/teacher/verify', { entryId, verified, active }),

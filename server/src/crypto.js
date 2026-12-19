@@ -34,6 +34,16 @@ async function pbkdf2(secret, saltBytes, iterations) {
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations }, key, 256));
 }
 
+/**
+ * Okul numarasının arama özeti: HMAC(sunucu sırrı, numara). Numara sunucuda düz
+ * saklanmaz; giriş, tekrar kayıt ve deneme kilidi bu özetle çalışır. Numaralar
+ * kısa olduğu için sırrı bilen biri özeti deneyerek bulabilir: tam gizlilik
+ * değil, saklanan verinin tek başına okunamaması.
+ */
+export async function schoolNoKey(schoolNo, pepper) {
+  return toHex(await hmac(enc.encode(pepper), enc.encode(`okul-no:${schoolNo}`)));
+}
+
 export const PIN_ITERATIONS = 20000;
 export const TEACHER_ITERATIONS = 60000;
 

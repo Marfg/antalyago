@@ -17,7 +17,8 @@ import { createTournamentConfig } from '../../core/tournament/config.js';
 import { validateRegistration, registerEntry, assignNickname, rulesSummary, MESSAGES, createRegistry } from '../../core/tournament/registration.js';
 import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js';
 import { standingsCsv } from '../../core/tournament/standings.js';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex } from './crypto.js';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey } from './crypto.js';
+import { isPublicJwk, isWrappedKey } from '../../core/tournament/seal.js';
 import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js';
 import { json, fail, readJson } from './http.js';
 
@@ -170,7 +171,9 @@ export class TournamentObject extends DurableObject {
       sections: this.cfg.sections,
       rules: this.cfg.rules,
       rulesSummary: rulesSummary(this.cfg),
-      registrationOpen: this.settings.registrationOpen && !this.t.rulesLocked,
+      // Kayıt, öğretmen ad şifreleme anahtarını oluşturana dek kapalıdır.
+      registrationOpen: this.settings.registrationOpen && !this.t.rulesLocked && Boolean(this.settings.teacherKey),
+      teacherKey: this.settings.teacherKey?.publicJwk || null,
       slotRounds: this.cfg.rules.slotRounds,
       slots: Object.fromEntries(Object.entries(this.slots).filter(([r]) => Number(r) <= this.cfg.rules.slotRounds)),
       status: this.t.status,
@@ -212,14 +215,16 @@ export class TournamentObject extends DurableObject {
   }
 
   async register(body, ip, now) {
-    if (!this.settings.registrationOpen || this.t.rulesLocked) return fail(403, 'REGISTRATION_CLOSED');
+    if (!this.settings.registrationOpen || this.t.rulesLocked || !this.settings.teacherKey) return fail(403, 'REGISTRATION_CLOSED');
     if (!this.ipAllowed('register', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
     const v = validateRegistration(body, this.cfg);
     if (!v.ok) return fail(400, 'INVALID', { errors: v.errors, messages: v.errors.map(e => MESSAGES[e]) });
+    const lookupKey = await schoolNoKey(v.value.schoolNo, this.pepper());
     // Denetim ve ekleme arasında await yok: eşzamanlı ikinci başvuru burada durur.
+    // Ad ve numara öğretmen anahtarıyla şifreli jeton olarak saklanır; düz numara saklanmaz.
     const id = randomHex(8);
     const nickname = assignNickname(this.reg.nicknames, randomHex(8));
-    const added = registerEntry(this.reg, v.value, { id, nickname, now });
+    const added = registerEntry(this.reg, { name: v.value.name, schoolNo: v.value.schoolNoSealed, lookupKey, section: v.value.section }, { id, nickname, now });
     if (!added.ok) return fail(409, 'ALREADY_REGISTERED', { message: MESSAGES.ALREADY_REGISTERED });
     this.avail[id] = Object.fromEntries(Object.entries(this.cleanAvailability(body.availability)).map(([r, a]) => [r, { ...a, updatedAt: now }]));
     this.creds[id] = await hashPin(v.value.pin, this.pepper());
@@ -239,16 +244,17 @@ export class TournamentObject extends DurableObject {
     const schoolNo = String(body?.schoolNo ?? '').trim();
     const pin = String(body?.pin ?? '');
     if (!/^\d{1,8}$/.test(schoolNo) || !/^\d{4}$/.test(pin)) return fail(401, 'LOGIN_FAILED', { message: 'Okul numarası ya da şifre hatalı.' });
-    const wait = this.accountLock(schoolNo, now);
+    const key = await schoolNoKey(schoolNo, this.pepper());   // kilit kaydı da düz numara tutmaz
+    const wait = this.accountLock(key, now);
     if (wait) return fail(429, 'LOCKED', { retryAfter: wait, message: `Çok fazla deneme. ${wait} saniye sonra tekrar dene.` });
-    const entry = this.reg.bySchoolNo.get(schoolNo);
+    const entry = this.reg.bySchoolNo.get(key);
     const ok = await verifyPin(pin, this.pepper(), entry && entry.active ? this.creds[entry.id] : null);
     if (!ok) {
-      this.accountFail(schoolNo, now);
+      this.accountFail(key, now);
       await this.saveCore();
       return fail(401, 'LOGIN_FAILED', { message: 'Okul numarası ya da şifre hatalı.' });
     }
-    delete this.limits.acct[schoolNo];
+    delete this.limits.acct[key];
     const token = await this.newSession('player', entry.id, now);
     await this.saveCore();
     return json({ ok: true, token });
@@ -257,7 +263,8 @@ export class TournamentObject extends DurableObject {
   /** Öğretmen okulda kimliği doğrulayıp sıfırlamayı başlattıysa öğrenci yeni şifre seçer. */
   async resetPin(body, ip, now) {
     if (!this.ipAllowed('reset', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
-    const entry = this.reg.bySchoolNo.get(String(body?.schoolNo ?? '').trim());
+    const no = String(body?.schoolNo ?? '').trim();
+    const entry = /^\d{1,8}$/.test(no) ? this.reg.bySchoolNo.get(await schoolNoKey(no, this.pepper())) : null;
     const until = entry && this.resetAllowed[entry.id];
     if (!entry || !until || until < now) return fail(403, 'RESET_NOT_ALLOWED', { message: 'Şifre sıfırlamayı turnuva öğretmenin başlatmalı.' });
     const pin = String(body?.pin ?? '');
@@ -327,7 +334,8 @@ export class TournamentObject extends DurableObject {
     const avail = this.avail[playerId] || {};
     const canEdit = r => !this.t.rounds.some(x => x.no === r && x.status !== 'draft');
     return {
-      name: e.name, section: e.section, nickname: e.nickname,
+      // Ad sunucuda şifreli; öğrencinin kendi adı yalnız kendi tarayıcısında durur.
+      section: e.section, nickname: e.nickname,
       round: { current: rounds.length ? roundNo : 0, total: this.cfg.rules.rounds },
       points: st?.points ?? 0,
       availability: Object.fromEntries(Object.entries(avail).map(([r, a]) => [r, { slots: a.slots.map(id => ({ id, label: this.slotLabelOf(Number(r), id) })), noneFit: a.noneFit, editable: canEdit(Number(r)) }])),
@@ -386,6 +394,18 @@ export class TournamentObject extends DurableObject {
     const body = method === 'POST' ? await readJson(request, 32768) : null;
     const nameOf = id => { const e = this.reg.byId.get(id); return e ? { name: e.name, section: e.section, nickname: e.nickname } : { name: '?', section: '', nickname: '' }; };
     switch (`${method} ${route}`) {
+      case 'GET key': return json({ publicKey: this.settings.teacherKey?.publicJwk || null, wrapped: this.settings.teacherKey?.wrapped || null, locked: this.reg.byId.size > 0 });
+      case 'POST key': {
+        // Sunucu yalnız açık anahtarı ve parolayla sarılmış gizli anahtarı görür; ikisini de çözemez.
+        if (!isPublicJwk(body?.publicKey) || !isWrappedKey(body?.wrapped)) return fail(400, 'BAD_KEY');
+        if (this.settings.teacherKey && this.reg.byId.size > 0) return fail(409, 'KEY_LOCKED', { message: 'Kayıt başladıktan sonra anahtar değiştirilemez: eski kayıtların adları okunamaz olur.' });
+        const { kty, crv, x, y } = body.publicKey;
+        const { v, iterations, salt, iv, ct } = body.wrapped;
+        this.settings.teacherKey = { publicJwk: { kty, crv, x, y }, wrapped: { v, iterations, salt, iv, ct }, setAt: now };
+        this.audit('teacherKey', {}, now);
+        await this.saveCore();
+        return json({ ok: true });
+      }
       case 'GET entries': return json(this.entriesView());
       case 'POST registration': this.settings.registrationOpen = Boolean(body.open); this.audit('registration', { open: this.settings.registrationOpen }, now); await this.saveCore(); return json({ ok: true });
       case 'POST verify': {
