@@ -76,7 +76,11 @@ export class MatchObject extends DurableObject {
   }
 
   async init({ meta, spec }, now) {
-    if (this.match) return json({ ok: true, duplicate: true, publicId: this.meta.publicId });
+    if (this.match) {
+      // Adlar eklenmeden önce açılmış masa: yeniden yayında yalnız öğretmen adlarını tamamla.
+      if (!this.meta.names && meta?.names) { this.meta.names = meta.names; await this.save(); }
+      return json({ ok: true, duplicate: true, publicId: this.meta.publicId });
+    }
     this.meta = { ...meta, reportPending: true, noShow: null };
     this.match = createMatch(spec);
     this.chat = createChat();
@@ -201,8 +205,12 @@ export class MatchObject extends DurableObject {
       matchId: this.meta.matchId,
       round: m.round,
       phase: m.phase,
-      black: this.meta.nicknames[BLACK],
-      white: this.meta.nicknames[WHITE],
+      black: this.meta.names?.[BLACK]?.name || this.meta.nicknames[BLACK],
+      white: this.meta.names?.[WHITE]?.name || this.meta.nicknames[WHITE],
+      blackSection: this.meta.names?.[BLACK]?.section || '',
+      whiteSection: this.meta.names?.[WHITE]?.section || '',
+      blackNick: this.meta.nicknames[BLACK],
+      whiteNick: this.meta.nicknames[WHITE],
       version: m.version,
       scheduledAt: m.scheduledAt,
       ready: { black: m.ready[BLACK], white: m.ready[WHITE] },

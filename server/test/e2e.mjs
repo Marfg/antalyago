@@ -236,6 +236,20 @@ await step('ilk hamle: süre sunucuda düşülür, 10 sn eklenir; tekrar istek s
   assert.equal(v2.clock.black, v1.clock.black);
 });
 
+await step('öğretmen maç ekranında gerçek ad ve şube görür; oyuncu yalnız takma ad görür', async () => {
+  const row = (await get('/api/teacher/live', { token: teacher })).data.tables.find(t => t.matchId === matchId);
+  const tv = (await get(`/api/match/${matchId}/view`, { token: teacher })).data;
+  assert.equal(tv.black, row.black);
+  assert.equal(tv.white, row.white);
+  assert.equal(tv.blackNick, row.blackNick);
+  assert.ok(tv.blackSection && tv.whiteSection, 'şube eksik');
+  assert.notEqual(tv.black, tv.blackNick);
+  const pv = JSON.stringify((await get(`/api/match/${matchId}/view`, { token: blackToken })).data);
+  for (const real of [row.black, row.white]) assert.ok(!pv.includes(real), `oyuncu görünümünde gerçek ad: ${real}`);
+  const sv = JSON.stringify((await get(`/api/watch/${tv.publicId}`, { origin: null })).data);
+  for (const real of [row.black, row.white, row.blackNick]) assert.ok(!sv.includes(real), `izleyicide ad: ${real}`);
+});
+
 await step('aynı sürüme iki hamle: yalnız biri kabul edilir', async () => {
   const v = (await get(`/api/match/${matchId}/view`, { token: whiteToken })).data;
   const [a, b] = await Promise.all([

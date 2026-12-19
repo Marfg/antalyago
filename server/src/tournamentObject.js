@@ -516,11 +516,13 @@ export class TournamentObject extends DurableObject {
   async initMatch(matchId) {
     const m = this.matches[matchId];
     const nick = id => this.reg.byId.get(id)?.nickname || '';
+    // Gerçek ad ve şube yalnız öğretmen görünümünde kullanılır; oyuncu ve izleyici takma ad görür.
+    const who = id => { const e = this.reg.byId.get(id); return { name: e?.name || '', section: e?.section || '' }; };
     const stub = this.env.MATCH.get(this.env.MATCH.idFromName(matchId));
     const res = await stub.fetch('https://do/init', {
       method: 'POST',
       body: JSON.stringify({
-        meta: { matchId, tournamentId: this.cfg.id, publicId: m.publicId, nicknames: { 1: nick(m.blackId), 2: nick(m.whiteId) }, slotLabel: slotLabel(m.scheduledAt) },
+        meta: { matchId, tournamentId: this.cfg.id, publicId: m.publicId, nicknames: { 1: nick(m.blackId), 2: nick(m.whiteId) }, names: { 1: who(m.blackId), 2: who(m.whiteId) }, slotLabel: slotLabel(m.scheduledAt) },
         spec: { id: matchId, round: m.round, table: m.table, blackId: m.blackId, whiteId: m.whiteId, scheduledAt: m.scheduledAt, autoStart: Boolean(m.slot), rules: this.cfg.rules },
       }),
     });

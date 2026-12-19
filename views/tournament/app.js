@@ -361,8 +361,9 @@ function match(matchId) {
     if (!v) return;
     const me = v.myColor;
     title.textContent = `Masa ${v.table} · ${v.round}. tur`;
-    names.black.textContent = v.black || (me === 'black' ? `${v.me} (sen)` : v.opponent || 'Siyah');
-    names.white.textContent = v.white || (me === 'white' ? `${v.me} (sen)` : v.opponent || 'Beyaz');
+    const teacherName = (name, section, nick) => [name, section].filter(Boolean).join(' · ') + (nick && nick !== name ? ` (${nick})` : '');
+    names.black.textContent = v.black ? teacherName(v.black, v.blackSection, v.blackNick) : (me === 'black' ? `${v.me} (sen)` : v.opponent || 'Siyah');
+    names.white.textContent = v.white ? teacherName(v.white, v.whiteSection, v.whiteNick) : (me === 'white' ? `${v.me} (sen)` : v.opponent || 'Beyaz');
     const myTurn = v.phase === 'playing' && !v.paused && v.toPlay === me;
     turn.textContent = v.phase === 'scheduled' ? `Başlangıç: ${v.slotLabel || timeKey(v.scheduledAt)}`
       : v.phase === 'playing' ? (v.paused ? 'Öğretmen maçı duraklattı.' : myTurn ? `Sıra sende (${colorTr(me)}).` : turnTr(v.toPlay))
