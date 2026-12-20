@@ -537,12 +537,18 @@ function watch(publicId) {
 
 function teacherLogin() {
   const err = errorBox();
-  const pw = h('input', { id: 'tn-tpw', class: 'tn-input', type: 'password', autocomplete: 'current-password' });
-  const code = h('input', { id: 'tn-tcode', class: 'tn-input', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 6, autocomplete: 'one-time-code' });
+  const pw = h('input', { id: 'tn-tpw', class: 'tn-input', type: 'password', autocomplete: 'current-password', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
+  const code = h('input', { id: 'tn-tcode', class: 'tn-input', inputmode: 'numeric', pattern: '[0-9 ]*', maxlength: 7, autocomplete: 'one-time-code' });
   screen(h('h1', { text: 'Öğretmen girişi' }),
     h('label', { for: 'tn-tpw', text: 'Parola' }), pw,
     h('label', { for: 'tn-tcode', text: 'Doğrulama uygulamasındaki 6 haneli kod' }), code, err,
-    btn('Gir', async () => { try { await api.teacherLogin(pw.value, code.value.trim()); route(); } catch (e) { showError(err, e); } }, 'tn-btn tn-primary tn-big'),
+    h('p', { class: 'tn-note', text: 'Her kod yalnız bir kez geçer. Başka cihazda girdiyseniz uygulamada yeni kodu bekleyin. Üç hatalı denemede giriş bir süre kilitlenir.' }),
+    btn('Gir', async () => {
+      // Telefonda yapıştırınca gelen boşluklar ve uzun tire/eksi benzerleri parolayı bozmasın.
+      const password = pw.value.trim().replace(/[\u2010-\u2015\u2212]/g, '-');
+      const otp = code.value.replace(/\D/g, '');
+      try { await api.teacherLogin(password, otp); route(); } catch (e) { showError(err, e); }
+    }, 'tn-btn tn-primary tn-big'),
     btn('Geri', () => go(''), 'tn-btn tn-ghost'));
 }
 

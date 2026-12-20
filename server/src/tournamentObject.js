@@ -29,6 +29,9 @@ const RESET_WINDOW_MS = 30 * 60000;
 // Okuldaki tüm cihazlar tek IP'den çıkabilir: IP sınırı gevşek, hesap sınırı sıkı.
 const IP_WINDOW_MS = 10 * 60000;
 const IP_LIMIT = { login: 300, register: 200, teacher: 20, reset: 60 };
+const BUSY = { message: 'Bu bağlantıdan çok fazla deneme yapıldı. 10 dakika sonra tekrar deneyin.' };
+/** Bekleme süresini insan diliyle verir: "45 saniye", "3 dakika". */
+const waitTr = sec => (sec < 60 ? `${sec} saniye` : `${Math.ceil(sec / 60)} dakika`);
 const ACCOUNT_FREE_FAILS = 5;
 
 const fmt = new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
@@ -216,7 +219,7 @@ export class TournamentObject extends DurableObject {
 
   async register(body, ip, now) {
     if (!this.settings.registrationOpen || this.t.rulesLocked || !this.settings.teacherKey) return fail(403, 'REGISTRATION_CLOSED');
-    if (!this.ipAllowed('register', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
+    if (!this.ipAllowed('register', ip, now)) return fail(429, 'TOO_MANY_REQUESTS', BUSY);
     const v = validateRegistration(body, this.cfg);
     if (!v.ok) return fail(400, 'INVALID', { errors: v.errors, messages: v.errors.map(e => MESSAGES[e]) });
     const lookupKey = await schoolNoKey(v.value.schoolNo, this.pepper());
@@ -240,13 +243,13 @@ export class TournamentObject extends DurableObject {
   }
 
   async login(body, ip, now) {
-    if (!this.ipAllowed('login', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
+    if (!this.ipAllowed('login', ip, now)) return fail(429, 'TOO_MANY_REQUESTS', BUSY);
     const schoolNo = String(body?.schoolNo ?? '').trim();
     const pin = String(body?.pin ?? '');
     if (!/^\d{1,8}$/.test(schoolNo) || !/^\d{4}$/.test(pin)) return fail(401, 'LOGIN_FAILED', { message: 'Okul numarası ya da şifre hatalı.' });
     const key = await schoolNoKey(schoolNo, this.pepper());   // kilit kaydı da düz numara tutmaz
     const wait = this.accountLock(key, now);
-    if (wait) return fail(429, 'LOCKED', { retryAfter: wait, message: `Çok fazla deneme. ${wait} saniye sonra tekrar dene.` });
+    if (wait) return fail(429, 'LOCKED', { retryAfter: wait, message: `Çok fazla deneme. ${waitTr(wait)} sonra tekrar dene.` });
     const entry = this.reg.bySchoolNo.get(key);
     const ok = await verifyPin(pin, this.pepper(), entry && entry.active ? this.creds[entry.id] : null);
     if (!ok) {
@@ -262,7 +265,7 @@ export class TournamentObject extends DurableObject {
 
   /** Öğretmen okulda kimliği doğrulayıp sıfırlamayı başlattıysa öğrenci yeni şifre seçer. */
   async resetPin(body, ip, now) {
-    if (!this.ipAllowed('reset', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
+    if (!this.ipAllowed('reset', ip, now)) return fail(429, 'TOO_MANY_REQUESTS', BUSY);
     const no = String(body?.schoolNo ?? '').trim();
     const entry = /^\d{1,8}$/.test(no) ? this.reg.bySchoolNo.get(await schoolNoKey(no, this.pepper())) : null;
     const until = entry && this.resetAllowed[entry.id];
@@ -280,15 +283,20 @@ export class TournamentObject extends DurableObject {
   }
 
   async teacherLogin(body, ip, now) {
-    if (!this.ipAllowed('teacher', ip, now)) return fail(429, 'TOO_MANY_REQUESTS');
-    if (this.teacherFails.until > now) return fail(429, 'LOCKED', { retryAfter: Math.ceil((this.teacherFails.until - now) / 1000) });
+    if (!this.ipAllowed('teacher', ip, now)) return fail(429, 'TOO_MANY_REQUESTS', BUSY);
+    if (this.teacherFails.until > now) {
+      const wait = Math.ceil((this.teacherFails.until - now) / 1000);
+      return fail(429, 'LOCKED', { retryAfter: wait, message: `Çok fazla hatalı deneme yapıldı; öğretmen girişi ${waitTr(wait)} kilitli. Bu sürede deneme yapmayın, sonra yeni bir kodla girin.` });
+    }
     const passOk = await verifyTeacherPassword(String(body?.password ?? ''), this.env.TEACHER_PASSWORD_HASH);
     const counter = passOk && this.env.TEACHER_TOTP_SECRET ? await verifyTotp(this.env.TEACHER_TOTP_SECRET, body?.code, now, this.teacherTotpLast) : -1;
     if (!passOk || counter < 0) {
       this.teacherFails.fails += 1;
       if (this.teacherFails.fails >= 3) this.teacherFails.until = now + Math.min(3600000, 60000 * 2 ** (this.teacherFails.fails - 3));
       await this.saveCore();
-      return fail(401, 'LOGIN_FAILED', { message: 'Parola ya da doğrulama kodu hatalı.' });
+      const left = 3 - this.teacherFails.fails;
+      const lock = this.teacherFails.until > now ? ` Giriş ${waitTr(Math.ceil((this.teacherFails.until - now) / 1000))} kilitlendi.` : left > 0 ? ` Kilitlenmeden önce ${left} deneme hakkı kaldı.` : '';
+      return fail(401, 'LOGIN_FAILED', { message: `Parola ya da doğrulama kodu hatalı. Aynı kod iki kez kullanılamaz: başka cihazda kullandıysanız uygulamada yeni kodun çıkmasını bekleyin.${lock}` });
     }
     this.teacherFails = { fails: 0, until: 0 };
     this.teacherTotpLast = counter;
