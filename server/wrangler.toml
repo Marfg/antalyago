@@ -41,5 +41,6 @@ name = "MATCH"
 class_name = "MatchObject"
 
 [env.production.vars]
-TOURNAMENT_ID = "pilot"
+# Gerçek turnuva (1. tur 24 Aralık 2026). Pilot verisi "pilot" kimliğinde ayrı kalır.
+TOURNAMENT_ID = "okul-2026-12"
 ALLOWED_ORIGINS = "https://antalyago.net,https://www.antalyago.net"
