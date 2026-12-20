@@ -127,6 +127,28 @@ await step('öğretmen ilk iki tur için tarihli saat açar', async () => {
   assert.match(r1.data.slots[0].label, /\d{2}\.\d{2}/);
 });
 
+await step('öğrenci listesi: liste yokken kayıt kapalı; şifresiz satır reddedilir; liste şifreli saklanır', async () => {
+  assert.equal((await get('/api/info')).data.registrationOpen, false, 'liste yokken kayıt kapalı');
+  const listed = [...students, { name: 'Deneme Eşzamanlı', schoolNo: '0777' }];
+  const plain = await post('/api/teacher/allowlist', { mode: 'replace', entries: [{ schoolNo: '0100', schoolNoSealed: '0100', name: 'Düz Ad' }] }, { token: teacher });
+  assert.equal(plain.status, 400, 'şifrelenmemiş liste satırı reddedilmeli');
+  const entries = [];
+  for (const s of listed) entries.push({ schoolNo: s.schoolNo, schoolNoSealed: await seal(s.schoolNo, teacherPublic), name: await seal(s.name, teacherPublic) });
+  const r = await post('/api/teacher/allowlist', { mode: 'replace', entries }, { token: teacher });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.total, listed.length);
+  const view = (await get('/api/teacher/allowlist', { token: teacher })).data;
+  assert.ok(!JSON.stringify(view).includes('Deneme Öğrenci') && !JSON.stringify(view).includes('"0100"'), 'liste görünümünde düz ad/numara yok');
+  assert.equal((await get('/api/teacher/allowlist')).status, 401, 'liste yalnız öğretmene');
+  assert.equal((await get('/api/info')).data.registrationOpen, true);
+});
+
+await step('listede olmayan numara kayıt olamaz', async () => {
+  const r = await post('/api/register', await regBody({ name: 'Deneme Listedışı', schoolNo: '5555', section: '5-A', pin: '1234' }));
+  assert.equal(r.status, 403);
+  assert.equal(r.data.reason, 'NOT_ON_LIST');
+});
+
 await step('liste dışı şube sunucuda reddedilir', async () => {
   const r = await post('/api/register', await regBody({ name: 'Deneme Dışarıda', schoolNo: '9999', section: '9-Z', pin: '1234' }));
   assert.equal(r.status, 400);

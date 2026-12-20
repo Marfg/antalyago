@@ -182,9 +182,29 @@ await test('öğretmen ilk girişte ad şifreleme anahtarını oluşturur; kayı
   await button(page, 'Anahtarı oluştur').click();
   await page.getByRole('heading', { name: 'Öğretmen', exact: true }).waitFor({ timeout: 20_000 });
   const info = await call('GET', '/api/info');
-  assert(info.registrationOpen === true && info.teacherKey?.kty === 'EC', 'anahtardan sonra kayıt açık olmalı');
+  assert(info.registrationOpen === false && info.teacherKey?.kty === 'EC', 'anahtar var ama liste yokken kayıt kapalı olmalı');
   const key = await call('GET', '/api/teacher/key', { token: teacherToken });
   assert(key.wrapped && !JSON.stringify(key).includes('"d"'), 'sunucuda yalnız sarılmış gizli anahtar olmalı');
+});
+
+await test('öğretmen öğrenci listesini yapıştırır; kayıt yalnız listeyle açılır, liste şifreli saklanır', async () => {
+  const { page } = teacher;
+  await page.getByText('Öğrenci listesi yüklenmedi; kayıt kapalı.').waitFor();
+  await page.getByRole('link', { name: 'Öğrenci listesi', exact: true }).click();
+  await page.getByText('Henüz liste yok. Liste yüklenmeden kayıt açılmaz.').waitFor();
+  const lines = ['Ad Soyad\tOkul No', ...ALL.map(st => `${st.name}\t${st.schoolNo}`), 'Eksik\t7777'];
+  await page.locator('#tn-roster').fill(lines.join('\n'));
+  await button(page, 'Önizle').click();
+  await page.getByText(`${ALL.length} öğrenci okundu.`).waitFor();
+  await page.getByText('1 satır alınmayacak').waitFor();
+  await shot(page, '1-ogrenci-listesi');
+  await button(page, 'Listeyi kaydet').click();
+  await page.getByText(`Liste kaydedildi: toplam ${ALL.length} öğrenci. Kayıt açık.`).waitFor({ timeout: 20_000 });
+  await page.getByText(`Listede ${ALL.length} öğrenci · 0 tanesi kayıt oldu`).waitFor();
+  await page.locator('table.tn-table', { hasText: CAN.name }).waitFor();
+  const raw = await call('GET', '/api/teacher/allowlist', { token: teacherToken });
+  assert(raw.total === ALL.length && !JSON.stringify(raw).includes(CAN.name) && !JSON.stringify(raw).includes(`"${CAN.schoolNo}"`), 'sunucu listesi şifreli');
+  assert((await call('GET', '/api/info')).registrationOpen === true, 'listeden sonra kayıt açık');
 });
 
 const can = await open('Can');

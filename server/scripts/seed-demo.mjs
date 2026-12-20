@@ -38,7 +38,13 @@ await post('/api/teacher/slots', { round: 1, startsAt: [start, start + 75 * minu
 await post('/api/teacher/slots', { round: 2, startsAt: [start + 24 * 60 * minute, start + 25 * 60 * minute] }, token);
 const info = await (await fetch(API + '/api/info', { headers: H })).json();
 const s1 = info.slots[1][0].id, s2 = info.slots[2][0].id;
-for (const [name, schoolNo, section, pin] of [['Ayşe Kaya', '0101', '5-A', '1111'], ['Mert Yılmaz', '0102', '6-B', '2222'], ['Zeynep Tunç', '0103', '7-A', '3333']]) {
+const DEMO = [['Ayşe Kaya', '0101', '5-A', '1111'], ['Mert Yılmaz', '0102', '6-B', '2222'], ['Zeynep Tunç', '0103', '7-A', '3333']];
+// Kayıt yalnız öğrenci listesindekilere açık: kurgusal listeyi yükle.
+const listKey = (await get('/api/teacher/key', token)).publicKey;
+const roster = [];
+for (const [name, schoolNo] of DEMO) roster.push({ schoolNo, schoolNoSealed: await seal(schoolNo, listKey), name: await seal(name, listKey) });
+await post('/api/teacher/allowlist', { mode: 'replace', entries: roster }, token);
+for (const [name, schoolNo, section, pin] of DEMO) {
   await post('/api/register', { name: await seal(name, info.teacherKey), schoolNo, schoolNoSealed: await seal(schoolNo, info.teacherKey), section, pin, pinRepeat: pin, availability: { 1: { slots: [s1], noneFit: false }, 2: { slots: [s2], noneFit: false } } });
 }
 console.log('Hazır: 3 kurgusal kayıt; 1. tur ilk saat', new Date(start).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul' }));

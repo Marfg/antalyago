@@ -32,6 +32,15 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
     listedeki ad); uyuşmayan kayıt "Doğrulandı" listesinde işaretlenir.
   - Karar bekliyor: numara + ad birlikte mi denetlensin, yalnız numara mı?
 
+- → Yapıldı (PR bekliyor): Öğretmen panelinde "Öğrenci listesi" sekmesi.
+  Excel'den yapıştırma ya da CSV/metin dosyası (UTF-8 ya da Türkçe Excel
+  kodlaması); önizleme, alınmayan satırlar (numarasız, ad eksik, tekrar).
+  Liste öğretmen tarayıcısında şifrelenir; sunucu numara özeti + şifreli ad
+  ve numara saklar. Liste yüklenmeden kayıt açılmaz; listede olmayan numara
+  "Bu okul numarası turnuva listesinde yok" ile reddedilir. Kayıtlar
+  sekmesinde listedeki adla uyuşmayan kayıt ⚠ ile gösterilir. Liste
+  sohbet ya da depo üzerinden gelmez; öğretmen panelden yükler.
+
 ### 3. Avatar seçimi
 - Takma adlar "renk + hayvan": 16 renk × 16 hayvan = 256 ad.
 - Kullanıcı avatar görsellerini gönderecek. Öneri: her hayvan için bir
