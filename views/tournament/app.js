@@ -16,13 +16,13 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.6';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.6';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.6';
-import { validateIdentity, parseRoster, sameName } from '../../core/tournament/registration.js?v=2026-12-20.6';
-import { renderBoard, coordName } from './board.js?v=2026-12-20.6';
-import { avatar } from './avatar.js?v=2026-12-20.6';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.6';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.7';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.7';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.7';
+import { validateIdentity, parseRoster, sameName } from '../../core/tournament/registration.js?v=2026-12-20.7';
+import { renderBoard, coordName } from './board.js?v=2026-12-20.7';
+import { avatar } from './avatar.js?v=2026-12-20.7';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.7';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -833,13 +833,28 @@ async function readListFile(file) {
 
 /* Ad kontrolünden önce yüklenen liste satırları: öğretmen paneli açıldığında
    adların sade biçimi bir kez sunucuya eklenir (kayıtta 2 harf paylı kontrol için). */
-let nameChecksDone = false;
-async function backfillNameChecks() {
-  if (nameChecksDone) return;
-  const d = await T.allowlist();
-  const unchecked = d.entries.filter(e => !e.checked && typeof e.name === 'string' && e.name !== '(çözülemedi)' && !isSealed(e.name));
-  if (unchecked.length) await api.teacher.addNameChecks(unchecked.map(e => ({ key: e.key, nameCheck: e.name })));
-  nameChecksDone = true;
+let nameChecksDone = false, nameChecksError = '';
+async function backfillNameChecks(force = false) {
+  if (nameChecksDone && !force) return;
+  try {
+    const d = await T.allowlist();
+    const unchecked = d.entries.filter(e => !e.checked && typeof e.name === 'string' && e.name !== '(çözülemedi)' && !isSealed(e.name));
+    if (unchecked.length) await api.teacher.addNameChecks(unchecked.map(e => ({ key: e.key, nameCheck: e.name })));
+    nameChecksDone = true; nameChecksError = '';
+  } catch (e) { nameChecksError = e.message || 'bağlantı hatası'; throw e; }
+}
+
+function nameCheckStatus(d, body) {
+  const ready = d.entries.filter(e => e.checked).length, missing = d.total - ready;
+  if (!missing) return h('p', { class: 'tn-ok', role: 'status', text: `✓ Ad kontrolü hazır: ${ready} / ${d.total}` });
+  const err = errorBox();
+  return h('div', { class: 'tn-stack', role: 'status' },
+    h('p', { class: 'tn-error', text: `⚠ Ad kontrolü eksik: ${ready} / ${d.total}. ${missing} öğrenci için ad kontrolü yapılamıyor.` }),
+    nameChecksError ? h('p', { class: 'tn-note', text: `Son deneme: ${nameChecksError}` }) : null,
+    btn('Şimdi ekle', async () => {
+      try { await backfillNameChecks(true); await teacherRoster(body); }
+      catch (e) { showError(err, e); }
+    }, 'tn-btn tn-primary'), err);
 }
 
 async function teacherRoster(body, show = 'all') {
@@ -892,6 +907,7 @@ async function teacherRoster(body, show = 'all') {
     h('section', { class: `tn-card${d.total ? '' : ' tn-warn'}` },
       h('h2', { text: 'Öğrenci listesi' }),
       h('p', { class: 'tn-big-text', text: d.total ? `Listede ${d.total} öğrenci · ${reg} tanesi kayıt oldu` : 'Henüz liste yok. Liste yüklenmeden kayıt açılmaz.' }),
+      d.total ? nameCheckStatus(d, body) : null,
       h('p', { class: 'tn-note', text: 'Yalnız bu listedeki okul numaraları kayıt olabilir; öğrencinin yazdığı ad listedekinden en çok 2 harf farklı olabilir. Adlar ve numaralar bu tarayıcıda öğretmen anahtarıyla şifrelenir; ad kontrolü için adın sade bir kopyası sunucu anahtarıyla saklanır.' })),
     h('section', { class: 'tn-card' },
       h('h2', { text: d.total ? 'Liste ekle ya da güncelle' : 'Listeyi yükle' }),

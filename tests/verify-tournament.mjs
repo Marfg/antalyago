@@ -201,6 +201,7 @@ await test('öğretmen öğrenci listesini yapıştırır; kayıt yalnız listey
   await button(page, 'Listeyi kaydet').click();
   await page.getByText(`Liste kaydedildi: toplam ${ALL.length} öğrenci. Kayıt açık.`).waitFor({ timeout: 20_000 });
   await page.getByText(`Listede ${ALL.length} öğrenci · 0 tanesi kayıt oldu`).waitFor();
+  await page.getByText(`✓ Ad kontrolü hazır: ${ALL.length} / ${ALL.length}`).waitFor();
   await page.locator('table.tn-table', { hasText: CAN.name }).waitFor();
   const raw = await call('GET', '/api/teacher/allowlist', { token: teacherToken });
   assert(raw.total === ALL.length && !JSON.stringify(raw).includes(CAN.name) && !JSON.stringify(raw).includes(`"${CAN.schoolNo}"`), 'sunucu listesi şifreli');
