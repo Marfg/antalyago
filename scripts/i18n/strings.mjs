@@ -117,6 +117,8 @@ export const STRINGS = [
   ['Ders Adımı', 'Lesson steps', 'шагов уроков'],
 
   /* ── Ana sayfa: turnuvalar ── */
+  ['Okul Turnuvası', 'School Tournament', 'Школьный турнир'],
+  ['Turnuva arşivi', 'Tournament archive', 'Архив турниров'],
   ['Turnuvalar', 'Tournaments', 'Турниры'],
   ['Antalya Go Turnuvaları', 'Antalya Go Tournaments', 'Турниры по го в Анталье'],
   ['1. Antalya Go Turnuvası', '1st Antalya Go Tournament', '1-й турнир по го в Анталье'],

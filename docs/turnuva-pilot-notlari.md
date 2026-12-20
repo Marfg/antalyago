@@ -12,6 +12,12 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
 - Görsel bir haftalık takvim/şerit düşünülebilir (günler sütun, saatler
   satır), seçilen saatler dolu blok.
 - Giriş ekranı da aynı dille: büyük kutular, az metin.
+- → Yapıldı (saat seçimi): öğrencide her gün bir takvim yaprağı (ay, gün,
+  "Bugün/Yarın" ya da gün adı) ve büyük saat kartları (gün bölümü simgesi,
+  saat, "bitiş"); seçilen kart dolar ve ✓ alır; "N saat seçtin" sayacı,
+  "Bu günün hepsi uyar". Öğretmende tur → gün (3 haftalık takvim, çoklu)
+  → saat (hazır saatler + elle saat) adımları, eklenecek saatlerin önizlemesi
+  ve açık saati ✕ ile kaldırma. Giriş ekranı henüz aynı.
 
 ### 2. Kayıt yalnız öğrenci listesindekilere açık
 - Kullanıcı birkaç saat içinde ad, soyad ve okul numarası listesini
@@ -74,6 +80,36 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
   sayım için henüz tamamlanmadı" kutusu, açık sınır noktaları ve tek
   nefesi kalan gruplar tahtada turuncu işaretlenir. Masa öğretmen
   panelinden "Siyah kazandı" ile kapatıldı.
+
+### 7. Tur takvimi (kullanıcı kararı, 20 Aralık)
+- 5 tur, her tur 2 gün. 1. tur 24 Aralık'ta başlar; her turdan sonra
+  öğretmen sonraki turun 2 gününü açar.
+- Oyun saatleri 18.00–22.00, yalnız tam saatler (18.00, 19.00, 20.00;
+  20.00 maçı en geç 21.15'te biter). Öğrenci her tur için tam 3 saat
+  işaretler (onay kutusu); eşleşme ortak saate göre yapılır (artık 5 turun
+  hepsinde, `slotRounds: 5`, `slotPicks: 3`). Sunucu 3'ten fazlasını saklamaz.
+- Eşleşme bir gün önce okul panosuna asılır: Canlı masalar → "Panoya
+  yazdır" (adlarla ya da takma adlarla).
+- → Yapıldı (PR bekliyor). Yapılacak (öğretmen): 1. tur için 24 ve 25
+  Aralık'ı ve 18.00/19.00/20.00'ı açmak; öğrenciler kayıtta 3 saat seçer.
+
+### 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
+Tavsiye niteliğinde değerlendirildi. Uygulananlar:
+- Terimler: "Turnuvaya kayıt ol", "Oyuncu girişi", "Oyuncu kartım",
+  "Maçları izle", "Turnuva kuralları", "Maçıma gir"; site menüsünde
+  "Okul Turnuvası", ana sayfada geçmiş etkinlikler "Turnuva arşivi".
+- Ana ekranda aşama kutusu (hazırlık, kayıt açık, kayıtlar bitti, tur
+  sürüyor, tur bitti/sonraki tur günleri açıldı, tamamlandı); kayıt kapalıyken
+  devre dışı düğme yerine oyuncu girişi öne çıkar; düğme yazıları okunaklı.
+- Giriş: şifre yenileme alanları ayrı ekranda (eskiden `hidden` CSS ile
+  ezildiği için görünüyordu — gerçek hata); alan bazlı Türkçe uyarılar;
+  "Şifreyi göster"; Enter ile giriş.
+- Kurallar: kısa öğrenci metni + "Ayrıntılı kurallar" + "Nasıl katılırım?".
+- Maçları izle: "Canlı maçlar" ve "Tamamlanan maçlar" ayrı; bitmiş maçta
+  kazanan ve gerekçe başta.
+Ertelenenler: mobil ana sayfaya duyuru şeridi (ana sayfa tasarımına
+dokunur, ayrıca konuşulmalı); seyirci için hamle inceleme düğmeleri;
+genel puan durumu sayfası; öğretmen duyurusu.
 
 ## Pilot sonrası (unutulmasın)
 - Test verisi "pilot" turnuvasında kalıyor; kayıt silme yok ve 1. tur

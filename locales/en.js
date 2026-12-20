@@ -86,6 +86,8 @@ export default {
   "Üye": "Members",
   "Turnuva": "Tournaments",
   "Ders Adımı": "Lesson steps",
+  "Okul Turnuvası": "School Tournament",
+  "Turnuva arşivi": "Tournament archive",
   "Turnuvalar": "Tournaments",
   "Antalya Go Turnuvaları": "Antalya Go Tournaments",
   "1. Antalya Go Turnuvası": "1st Antalya Go Tournament",

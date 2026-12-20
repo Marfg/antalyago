@@ -13,14 +13,14 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-20.2';
-import { validateRegistration, registerEntry, assignNickname, rulesSummary, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-20.2';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-20.2';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-20.2';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey } from './crypto.js?v=2026-12-20.2';
-import { isPublicJwk, isWrappedKey } from '../../core/tournament/seal.js?v=2026-12-20.2';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-20.2';
-import { json, fail, readJson } from './http.js?v=2026-12-20.2';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-20.4';
+import { validateRegistration, registerEntry, assignNickname, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-20.4';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-20.4';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-20.4';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey } from './crypto.js?v=2026-12-20.4';
+import { isPublicJwk, isWrappedKey } from '../../core/tournament/seal.js?v=2026-12-20.4';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-20.4';
+import { json, fail, readJson } from './http.js?v=2026-12-20.4';
 
 const DAY = 86400000;
 const STUDENT_SESSION_MS = 14 * DAY;
@@ -174,13 +174,36 @@ export class TournamentObject extends DurableObject {
       sections: this.cfg.sections,
       rules: this.cfg.rules,
       rulesSummary: rulesSummary(this.cfg),
+      rulesDetail: rulesDetail(this.cfg),
       // Kayıt, öğretmen ad şifreleme anahtarını oluşturana dek kapalıdır.
       registrationOpen: this.settings.registrationOpen && !this.t.rulesLocked && Boolean(this.settings.teacherKey),
       teacherKey: this.settings.teacherKey?.publicJwk || null,
       slotRounds: this.cfg.rules.slotRounds,
       slots: Object.fromEntries(Object.entries(this.slots).filter(([r]) => Number(r) <= this.cfg.rules.slotRounds)),
       status: this.t.status,
+      stage: this.stage(),
     };
+  }
+
+  /**
+   * Öğrencinin ana ekranda göreceği turnuva aşaması (kişisel bilgi yok).
+   * kind: preparing | registration | pairing | roundLive | betweenRounds | final
+   */
+  stage() {
+    const last = this.t.rounds.filter(r => r.status !== 'draft').at(-1);
+    const regOpen = this.settings.registrationOpen && !this.t.rulesLocked && Boolean(this.settings.teacherKey);
+    const now = Date.now();
+    const nextSlot = Object.values(this.slots).flat().map(s => s.startsAt).filter(ms => ms > now).sort((a, b) => a - b)[0] ?? null;
+    const players = [...this.reg.byId.values()].filter(e => e.active).length;
+    const base = { players, rounds: this.cfg.rules.rounds, nextSlot };
+    if (this.t.status === 'final') return { ...base, kind: 'final', round: this.cfg.rules.rounds };
+    if (last?.status === 'published') {
+      const ms = Object.values(this.matches).filter(m => m.round === last.no).map(m => m.scheduledAt).filter(Boolean).sort((a, b) => a - b);
+      return { ...base, kind: 'roundLive', round: last.no, firstGame: ms[0] ?? null, lastGame: ms.at(-1) ?? null };
+    }
+    if (last?.status === 'closed') return { ...base, kind: 'betweenRounds', round: last.no, nextRound: last.no + 1, nextRoundOpen: Boolean((this.slots[last.no + 1] || []).length) };
+    if (regOpen) return { ...base, kind: 'registration', round: 0 };
+    return { ...base, kind: this.settings.teacherKey ? 'pairing' : 'preparing', round: 0 };
   }
 
   /** Yalnız başlamış masalar; öğrenci kimliği, takma ad ve randevu yok. */
@@ -212,7 +235,7 @@ export class TournamentObject extends DurableObject {
     for (let r = 1; r <= this.cfg.rules.slotRounds; r++) {
       const allowed = new Set((this.slots[r] || []).map(s => s.id));
       const a = input?.[r] || {};
-      out[r] = { slots: [...new Set((Array.isArray(a.slots) ? a.slots : []).filter(s => allowed.has(s)))], noneFit: Boolean(a.noneFit) };
+      out[r] = { slots: [...new Set((Array.isArray(a.slots) ? a.slots : []).filter(s => allowed.has(s)))].slice(0, this.cfg.rules.slotPicks || Infinity), noneFit: Boolean(a.noneFit) };
     }
     return out;
   }
@@ -346,7 +369,10 @@ export class TournamentObject extends DurableObject {
       section: e.section, nickname: e.nickname,
       round: { current: rounds.length ? roundNo : 0, total: this.cfg.rules.rounds },
       points: st?.points ?? 0,
-      availability: Object.fromEntries(Object.entries(avail).map(([r, a]) => [r, { slots: a.slots.map(id => ({ id, label: this.slotLabelOf(Number(r), id) })), noneFit: a.noneFit, editable: canEdit(Number(r)) }])),
+      // Saati açılmış her tur listelenir; öğrenci yeni turun saatlerini kartından seçer.
+      availability: Object.fromEntries([...new Set([...Object.keys(avail), ...Object.keys(this.slots).filter(r => (this.slots[r] || []).length)])]
+        .map(Number).filter(r => r >= 1 && r <= this.cfg.rules.slotRounds).sort((a, b) => a - b)
+        .map(r => { const a = avail[r] || { slots: [], noneFit: false }; return [r, { slots: a.slots.map(id => ({ id, label: this.slotLabelOf(r, id) })), noneFit: a.noneFit, editable: canEdit(r) }]; })),
       next, history,
       status: this.t.status,
       final: this.t.status === 'final' ? { rank: this.t.finalStandings.find(x => x.id === playerId)?.rank ?? null } : null,
@@ -561,7 +587,8 @@ export class TournamentObject extends DurableObject {
     const rank = s => (!s ? 5 : s.referee?.requested && s.phase !== 'finished' ? 0 : s.noShow && (s.phase === 'scheduled' || s.phase === 'playing') ? 1 : s.phase === 'counting' || s.phase === 'review' ? 2 : s.phase === 'playing' ? 3 : s.phase === 'scheduled' ? 4 : 6);
     const rows = Object.entries(this.matches).map(([matchId, m]) => ({
       matchId, round: m.round, table: m.table, scheduledAt: m.scheduledAt, slotLabel: slotLabel(m.scheduledAt),
-      black: nameOf(m.blackId).name, white: nameOf(m.whiteId).name, blackNick: nameOf(m.blackId).nickname, whiteNick: nameOf(m.whiteId).nickname, confirmed: m.confirmed, summary: m.summary,
+      black: nameOf(m.blackId).name, white: nameOf(m.whiteId).name, blackNick: nameOf(m.blackId).nickname, whiteNick: nameOf(m.whiteId).nickname,
+      blackSection: nameOf(m.blackId).section, whiteSection: nameOf(m.whiteId).section, confirmed: m.confirmed, summary: m.summary,
     }));
     const current = Math.max(0, ...rows.map(r => r.round));
     const cur = rows.filter(r => r.round === current).sort((a, b) => rank(a.summary) - rank(b.summary) || a.table - b.table);
