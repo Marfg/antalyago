@@ -64,6 +64,21 @@ const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !=
 const btn = (label, onclick, cls = 'tn-btn', extra = {}) => h('button', { type: 'button', class: cls, onclick, ...extra }, label);
 const go = hash => { location.hash = hash; };
 const screen = (...kids) => { fill(root, h('div', { class: 'tn-screen' }, ...kids)); window.scrollTo(0, 0); };
+/** Parola kutusu + "Göster/Gizle": telefonda yazılanı kâğıtla karşılaştırmak için. */
+const withReveal = input => {
+  input.setAttribute('autocapitalize', 'none');
+  input.setAttribute('autocorrect', 'off');
+  input.setAttribute('spellcheck', 'false');
+  const toggle = btn('Göster', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    input.classList.toggle('tn-shown', show);
+    toggle.textContent = show ? 'Gizle' : 'Göster';
+    toggle.setAttribute('aria-pressed', String(show));
+    input.focus();
+  }, 'tn-btn tn-small tn-ghost tn-reveal', { 'aria-pressed': 'false', 'aria-controls': input.id, 'aria-label': 'Parolayı göster' });
+  return h('div', { class: 'tn-pwrow' }, input, toggle);
+};
 const errorBox = () => h('p', { class: 'tn-error', role: 'alert', 'aria-live': 'assertive' });
 const showError = (box, e) => { box.textContent = e instanceof ApiError ? (e.data?.messages?.join(' ') || e.message) : 'Bir şeyler ters gitti. Bir daha deneyelim.'; };
 const fmtClock = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -540,7 +555,7 @@ function teacherLogin() {
   const pw = h('input', { id: 'tn-tpw', class: 'tn-input', type: 'password', autocomplete: 'current-password', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
   const code = h('input', { id: 'tn-tcode', class: 'tn-input', inputmode: 'numeric', pattern: '[0-9 ]*', maxlength: 7, autocomplete: 'one-time-code' });
   screen(h('h1', { text: 'Öğretmen girişi' }),
-    h('label', { for: 'tn-tpw', text: 'Parola' }), pw,
+    h('label', { for: 'tn-tpw', text: 'Parola' }), withReveal(pw),
     h('label', { for: 'tn-tcode', text: 'Doğrulama uygulamasındaki 6 haneli kod' }), code, err,
     h('p', { class: 'tn-note', text: 'Her kod yalnız bir kez geçer. Başka cihazda girdiyseniz uygulamada yeni kodu bekleyin. Üç hatalı denemede giriş bir süre kilitlenir.' }),
     btn('Gir', async () => {
@@ -580,8 +595,8 @@ function teacherKeyScreen() {
     screen(h('h1', { text: 'Ad şifreleme anahtarı' }),
       h('p', { text: 'Öğrencilerin adı ve okul numarası, kendi cihazlarında bu anahtarla şifrelenip gönderilir. Sunucu adları göremez; yalnız siz, bu parolayla açabilirsiniz.' }),
       h('p', { class: 'tn-error', text: 'Bu parolayı unutursanız öğrenci adları kurtarılamaz. Bir kâğıda yazıp güvenli bir yerde saklayın.' }),
-      h('label', { for: 'tn-kp1', text: `Anahtar parolası (en az ${MIN_PASSPHRASE} karakter, giriş parolanızdan farklı)` }), p1,
-      h('label', { for: 'tn-kp2', text: 'Anahtar parolasını tekrar yazın' }), p2, err,
+      h('label', { for: 'tn-kp1', text: `Anahtar parolası (en az ${MIN_PASSPHRASE} karakter, giriş parolanızdan farklı)` }), withReveal(p1),
+      h('label', { for: 'tn-kp2', text: 'Anahtar parolasını tekrar yazın' }), withReveal(p2), err,
       busyBtn('Anahtarı oluştur', async () => {
         if (p1.value.length < MIN_PASSPHRASE) { err.textContent = `Parola en az ${MIN_PASSPHRASE} karakter olmalı.`; return; }
         if (p1.value !== p2.value) { err.textContent = 'Parolalar aynı değil.'; return; }
@@ -599,7 +614,7 @@ function teacherKeyScreen() {
   const p = h('input', { id: 'tn-kp', class: 'tn-input', type: 'password', autocomplete: 'current-password' });
   screen(h('h1', { text: 'Anahtarı açın' }),
     h('p', { text: 'Öğrenci adlarını görmek için ad şifreleme anahtarınızın parolasını yazın. Anahtar yalnız bu tarayıcıda açılır; çıkış yapınca silinir.' }),
-    h('label', { for: 'tn-kp', text: 'Anahtar parolası' }), p, err,
+    h('label', { for: 'tn-kp', text: 'Anahtar parolası' }), withReveal(p), err,
     busyBtn('Anahtarı aç', async () => {
       try { teacherKey = await unwrapPrivateKey(st.wrapped, p.value); }
       catch (e) { if (e.message === 'WRONG_PASSPHRASE') { err.textContent = 'Parola yanlış.'; return; } throw e; }
