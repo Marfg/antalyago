@@ -55,7 +55,7 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tn-btn {
   min-height: 48px; padding: 10px 18px;
   font: inherit; font-weight: 600; font-size: 1rem;
-  color: var(--primary); background: var(--surface-raised);
+  color: var(--text-primary); background: var(--surface-raised);
   border: 1.5px solid var(--border-strong); border-radius: var(--radius-md);
   cursor: pointer; touch-action: manipulation;
 }
@@ -195,3 +195,64 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tn-dialog p { margin: 0 0 16px; font-size: 1.05rem; }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* Saat seçimi (öğrenci): takvim yaprağı + büyük saat kartları */
+.tn-slotcount { margin: 0 0 4px; padding: 10px 12px; border-radius: 12px; background: var(--surface-raised); font-weight: 700; }
+.tn-slotcount.on { background: color-mix(in srgb, var(--primary) 18%, var(--surface)); }
+.tn-day { display: grid; grid-template-columns: 72px 1fr; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--border); }
+.tn-leaf { display: flex; flex-direction: column; align-items: center; overflow: hidden; border-radius: 12px; background: #fff; color: #1c1a1f; box-shadow: 0 2px 0 rgba(0,0,0,.15); border: 1px solid var(--border-strong); }
+.tn-leaf-month { width: 100%; padding: 3px 0; text-align: center; font-size: .78rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; background: #d9534f; color: #fff; }
+.tn-leaf-day { font-size: 2rem; font-weight: 900; line-height: 1.1; }
+.tn-leaf-week { font-size: .74rem; font-weight: 700; padding-bottom: 5px; }
+.tn-day-title { margin: 0 0 8px; font-weight: 800; }
+.tn-times { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+.tn-time { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 104px; padding: 10px 8px; font: inherit; color: var(--text-primary); background: var(--surface-raised); border: 2px solid var(--border-strong); border-radius: 16px; cursor: pointer; transition: transform .1s, background .15s; }
+.tn-time:active { transform: scale(.96); }
+.tn-time:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.tn-time-icon { font-size: 1.5rem; line-height: 1; }
+.tn-time-hour { font-size: 1.6rem; font-weight: 900; font-variant-numeric: tabular-nums; }
+.tn-time-part { font-size: .82rem; font-weight: 700; }
+.tn-time-end { font-size: .74rem; color: var(--text-muted); }
+.tn-time-check { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; border: 2.5px solid var(--border-strong); background: var(--surface); color: transparent; font-weight: 900; }
+.tn-time.on { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+.tn-time.on .tn-time-end { color: inherit; opacity: .85; }
+.tn-time.on .tn-time-check { background: #fff; border-color: #fff; color: var(--primary); }
+.tn-time.tn-dim { opacity: .55; }
+
+/* Saat açma (öğretmen) */
+.tn-slotmaker .tn-label { margin-top: 12px; }
+.tn-dates { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.tn-date { display: flex; flex-direction: column; align-items: center; padding: 6px 2px; min-height: 64px; font: inherit; font-size: .72rem; color: var(--text-primary); background: var(--surface-raised); border: 1.5px solid var(--border-strong); border-radius: 10px; cursor: pointer; }
+.tn-date b { font-size: 1.25rem; line-height: 1.1; }
+.tn-date.on { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+.tn-chip-x { min-height: 40px; font-size: .9rem; }
+
+/* Okul panosu çıktısı */
+.tn-print { display: none; }
+@media print {
+  body.tn-printing > *:not(.tn-print) { display: none !important; }
+  html:has(body.tn-printing) { --page-bg: #fff; background: #fff !important; }
+  body.tn-body.tn-printing { --page-bg: #fff; background: #fff !important; color-scheme: light; transition: none !important; }
+  .tn-print h1, .tn-print p, .tn-print td, .tn-print th { color: #000 !important; }
+  body.tn-printing .tn-print { display: block; color: #000; font: 14pt/1.4 system-ui, sans-serif; }
+  .tn-print h1 { font-size: 22pt; margin: 0 0 6pt; }
+  .tn-print table { width: 100%; border-collapse: collapse; margin: 10pt 0; }
+  .tn-print th, .tn-print td { border: 1px solid #000; padding: 6pt 8pt; text-align: left; }
+  .tn-print th { background: #eee; }
+  .tn-print tr { break-inside: avoid; }
+  .tn-print-foot { margin-top: 12pt; font-weight: 700; }
+}
+
+/* Gizli öğe gerçekten gizli kalsın (tn-card display'i hidden'ı ezmesin). */
+.tn-app [hidden] { display: none !important; }
+
+/* Turnuva aşaması kutusu */
+.tn-stage { border-width: 2px; border-color: var(--primary); }
+.tn-stage h2 { margin: 0; font-size: 1.3rem; }
+.tn-stage p { margin: 0; }
+.tn-stage-kicker { font-size: .8rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+.tn-stage-preparing, .tn-stage-pairing { border-color: var(--border-strong); }
+.tn-secondary { border-width: 2px; }
+.tn-rules-more { margin-top: 10px; }
+.tn-rules-more b { display: block; margin-top: 10px; }
+.tn-rules-more p { margin: 2px 0 0; }

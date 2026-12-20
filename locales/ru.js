@@ -86,6 +86,8 @@ export default {
   "Üye": "участников",
   "Turnuva": "турниров",
   "Ders Adımı": "шагов уроков",
+  "Okul Turnuvası": "Школьный турнир",
+  "Turnuva arşivi": "Архив турниров",
   "Turnuvalar": "Турниры",
   "Antalya Go Turnuvaları": "Турниры по го в Анталье",
   "1. Antalya Go Turnuvası": "1-й турнир по го в Анталье",

@@ -404,7 +404,18 @@ async function finishRound(roundNo) {
 await step('1. tur kapanır; 2–5. turlar taslak → yayın → sonuç → kapanış', async () => {
   await finishRound(1);
   for (let r = 2; r <= 5; r++) {
-    if (r >= 3) assert.equal((await post('/api/teacher/slots', { round: r, startsAt: [Date.now() + 3600000 * r] }, { token: teacher })).status, 200);
+    if (r >= 3) {
+      // Her tur 2 gün: öğretmen turdan sonra günleri açar, öğrenciler kartından 3 saat işaretler.
+      const base = Date.now() + 86400000 * r;
+      const s = await post('/api/teacher/slots', { round: r, startsAt: [base, base + 3600000, base + 7200000, base + 86400000] }, { token: teacher });
+      assert.equal(s.status, 200);
+      const ids = s.data.slots.map(x => x.id);
+      for (const st of students) {
+        const a = await post('/api/availability', { round: r, slots: [ids[0], ids[1], ids[2], ids[3]], noneFit: false }, { token: tokens.get(st.schoolNo) });
+        assert.equal(a.status, 200, JSON.stringify(a.data));
+        assert.equal(a.data.card.availability[r].slots.length, 3, 'sunucu en çok 3 saat saklar');
+      }
+    }
     const d = await post('/api/teacher/draft', {}, { token: teacher });
     assert.equal(d.status, 200, JSON.stringify(d.data));
     assert.equal(d.data.round.pairs.length, 8, `tur ${r}: ${JSON.stringify(d.data.round.reasons)}`);

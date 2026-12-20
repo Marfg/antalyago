@@ -161,7 +161,7 @@ console.log(`\nTurnuva sayfası · tarayıcı · ${API}`);
 const loginCounter = Math.floor(Date.now() / 30000);
 const teacherToken = (await call('POST', '/api/teacher/login', { body: { password: vars.TEACHER_DEV_PASSWORD, code: await totpAt(vars.TEACHER_TOTP_SECRET, loginCounter) } })).token;
 const startsAt = Date.now() + START_IN_MS;
-await call('POST', '/api/teacher/slots', { token: teacherToken, body: { round: 1, startsAt: [startsAt] } });
+await call('POST', '/api/teacher/slots', { token: teacherToken, body: { round: 1, startsAt: [startsAt, startsAt + 3600_000, startsAt + 2 * 3600_000, startsAt + 3 * 3600_000] } });
 await call('POST', '/api/teacher/slots', { token: teacherToken, body: { round: 2, startsAt: [startsAt + 3 * 3600_000] } });
 
 const teacher = await open('Öğretmen', { viewport: { width: 1280, height: 900 }, hash: 'ogretmen' });
@@ -191,15 +191,26 @@ const can = await open('Can');
 
 await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı uyarılır; kart açılır', async () => {
   const { page } = can;
-  await button(page, 'Turnuvaya katıl').click();
+  await page.getByRole('heading', { name: 'Kayıtlar açık' }).waitFor();
+  await button(page, 'Turnuvaya kayıt ol').click();
   await page.locator('#tn-name').fill(CAN.name);
   await page.locator('#tn-no').fill(CAN.schoolNo);
   await shot(page, '2-kayit-1');
   await button(page, CAN.section).click();
   await button(page, 'Devam').click();
   await page.getByRole('heading', { name: 'Ne zaman oynayabilirsin?' }).waitFor();
-  for (const card of [0, 1]) await page.locator('section.tn-card').nth(card).locator('.tn-chips button.tn-chip').first().click();
-  assert(await page.locator('button.tn-chip[aria-pressed="true"]').count() === 2, 'iki turda da saat seçilmeli');
+  const r1 = page.locator('section.tn-slotcard').nth(0), r2 = page.locator('section.tn-slotcard').nth(1);
+  await r1.getByText('Oynayabileceğin 3 saati işaretle.').waitFor();
+  await r1.locator('button.tn-time').nth(0).click();
+  await button(page, 'Devam').click();
+  await page.getByText(/1\. tur için 3 saat işaretle \(şu an 1\)/).waitFor();
+  for (const k of [1, 2, 3]) await r1.locator('button.tn-time').nth(k).click();
+  await r1.getByText('En çok 3 saat seçebilirsin. Önce birini kaldır.').waitFor();
+  assert(await r1.locator('button.tn-time[aria-checked="true"]').count() === 3, 'en çok 3 saat');
+  await r2.locator('button.tn-time').first().click();
+  await r1.getByText(/3 saatin hazır/).waitFor();
+  await r2.getByText(/1 saatin hazır/).waitFor();
+  await shot(page, '2-kayit-saat');
   await button(page, 'Devam').click();
   await page.locator('#tn-pin').fill(CAN.pin);
   await page.locator('#tn-pin2').fill('4322');
@@ -238,18 +249,38 @@ await test('öğretmen kayıt listesinde adları ve numaraları kendi tarayıcı
 await test('öğretmen eşleşmeyi gerçek adlarla görür ve yayınlar', async () => {
   const { page } = teacher;
   await page.getByRole('link', { name: 'Tur yönetimi' }).click();
+  // Saat açma: dokunarak tur, gün ve saat; kayıt sonrası açık saatlerde görünür (3. tur eşleşmeyi etkilemez).
+  await button(page, '3. tur').click();
+  await page.locator('button.tn-date').nth(2).click();
+  assert(await page.locator('.tn-slotmaker .tn-chips button', { hasText: /^\d\d\.30$/ }).count() === 0, 'yalnız tam saatler');
+  await button(page, '19.00').click();
+  await page.getByText(/3\. tura 1 yeni saat eklenecek/).waitFor();
+  await shot(page, '3-ogretmen-saat');
+  await button(page, '1 saati kaydet').click();
+  await page.getByText('3. turda açık saatler').waitFor();
+  assert(await page.locator('.tn-existing button.tn-chip-x').count() === 1, 'yeni saat listede');
   await button(page, 'Eşleşme oluştur').click();
   await page.locator('table.tn-table tbody tr').nth(1).waitFor();
   assert(await page.locator('table.tn-table tbody tr').count() === 2, 'iki masa beklenirdi');
   await page.locator('table.tn-table', { hasText: `${CAN.name} (${CAN.section})` }).waitFor();
   await button(page, '1. turu yayınla').click();
   await page.getByText(/1\. tur · bekleyen/).waitFor();
+  // Okul panosu çıktısı: yazdırma görünümünde yalnız eşleşme tablosu kalır.
+  await page.evaluate(() => { window.print = () => {}; });
+  await button(page, '🖨 Panoya yazdır (adlarla)').click();
+  await page.emulateMedia({ media: 'print' });
+  await page.locator('.tn-print table').getByText(CAN.name, { exact: false }).waitFor();
+  assert(!(await page.locator('#tn-app').isVisible()), 'çıktıda uygulama gizli');
+  await shot(page, '4-pano-ciktisi');
+  await page.emulateMedia({ media: 'screen' });
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  assert(await page.locator('.tn-print').count() === 0, 'çıktı sonrası temizlenir');
   assert(await page.locator('a.tn-tablecard').count() === 2, 'canlı listede iki masa olmalı');
   await page.locator('a.tn-tablecard', { hasText: CAN.name }).waitFor();
 });
 
 let table, canColor, rival, rivalPlayer;
-await test('rakip "Kartıma gir" ile döner; kart masa, renk ve rakibin takma adını gösterir', async () => {
+await test('rakip "Oyuncu girişi" ile döner; kart masa, renk ve rakibin takma adını gösterir', async () => {
   // Kimin kiminle eşleştiğini öğrencilerin kendi kartlarından çıkar (sunucu adları bilmez).
   const cards = new Map();
   for (const st of ALL) {
@@ -265,10 +296,16 @@ await test('rakip "Kartıma gir" ile döner; kart masa, renk ve rakibin takma ad
   table = { table: canCard.next.table, black: bl[0].name, white: wh[0].name, blackNick: bl[1].nickname, whiteNick: wh[1].nickname };
   rival = await open('Rakip');
   const { page } = rival;
-  await button(page, 'Kartıma gir').click();
+  await button(page, 'Oyuncu girişi').click();
+  await button(page, 'Giriş yap').click();
+  await page.getByText('Okul numaranı yazmalısın.').waitFor();
   await page.locator('#tn-lno').fill(rivalPlayer.schoolNo);
+  await page.locator('#tn-lpin').fill('12');
+  await button(page, 'Giriş yap').click();
+  await page.getByText('Şifren 4 rakamdan oluşmalı.').waitFor();
+  assert(await page.locator('#tn-npin').count() === 0, 'ilk girişte şifre yenileme alanı görünmemeli');
   await page.locator('#tn-lpin').fill(rivalPlayer.pin);
-  await button(page, 'Gir').click();
+  await button(page, 'Giriş yap').click();
   // Başka cihazdan girişte ad bilinmez: kart takma adı gösterir.
   await page.getByRole('heading', { name: rivalCard.nickname }).waitFor();
   assert(!(await page.locator('body').innerText()).includes(rivalPlayer.name), 'sunucu öğrenciye adını döndürmemeli');
@@ -282,7 +319,7 @@ await test('rakip "Kartıma gir" ile döner; kart masa, renk ve rakibin takma ad
 
 let black, white;
 await test('kimse "Hazırım" demeden saat randevu saatinde kendiliğinden başlar', async () => {
-  for (const p of [can.page, rival.page]) await button(p, 'Maçıma git').click();
+  for (const p of [can.page, rival.page]) await button(p, 'Maçıma gir').click();
   [black, white] = canColor === 'black' ? [can.page, rival.page] : [rival.page, can.page];
   await black.getByText(/Başlangıç:/).waitFor();
   assert(await button(black, 'Hazırım').count() === 1, 'bekleme ekranında Hazırım düğmesi olmalı');
@@ -382,7 +419,7 @@ await test('iki taraf onaylayınca sonuç karta ve öğretmene düşer', async (
   await button(white, 'Sayımı onayla').click();
   for (const p of [black, white]) await p.getByText(/kazandı \(sayımla\)/).waitFor();
   await teacher.page.getByText(/kazandı \(sayımla\)/).first().waitFor();
-  await button(can.page, 'Kartıma dön').click();
+  await button(can.page, 'Oyuncu kartıma dön').click();
   await can.page.getByText(/1\. tur: (Siyah|Beyaz), rakip .+ — (kazandın|kaybettin) \(sayımla\)/).waitFor();
   assert(await can.page.locator('.tn-chat').count() === 0, 'kartta sohbet kalmamalı');
 });
@@ -391,7 +428,7 @@ await test('öğretmen çıkıp yeniden girince anahtarı parolayla açar; yanl�
   const { page } = teacher;
   await page.getByRole('link', { name: 'Canlı masalara dön' }).or(page.getByRole('button', { name: 'Canlı masalara dön' })).click();
   await button(page, 'Çıkış').click();
-  await button(page, 'Oyunları izle').waitFor();
+  await button(page, 'Maçları izle').or(button(page, 'Maçları izle (canlı)')).first().waitFor();
   assert(await page.evaluate(() => new Promise(r => { const q = indexedDB.open('antalyago-turnuva', 1); q.onsuccess = () => { const tx = q.result.transaction('anahtar', 'readonly'); const g = tx.objectStore('anahtar').get('ogretmen'); g.onsuccess = () => r(g.result === undefined); }; q.onerror = () => r(true); })), 'çıkışta anahtar silinmeli');
   await page.goto(`${PAGE}#ogretmen`);
   let counter = Math.floor(Date.now() / 30000) + 1;
