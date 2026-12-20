@@ -72,7 +72,7 @@ const KEY_PASSPHRASE = 'yerel deneme anahtar parolası';
 let teacherPublic, teacherPrivate;
 /** Öğrencinin tarayıcısının yaptığı gibi: ad ve numara öğretmen anahtarıyla şifrelenir. */
 const regBody = async (s, extra = {}) => ({
-  name: await seal(s.name, teacherPublic), schoolNo: s.schoolNo, schoolNoSealed: await seal(s.schoolNo, teacherPublic),
+  name: await seal(s.name, teacherPublic), nameCheck: s.name, schoolNo: s.schoolNo, schoolNoSealed: await seal(s.schoolNo, teacherPublic),
   section: s.section, pin: s.pin, pinRepeat: s.pin, ...extra,
 });
 
@@ -133,7 +133,7 @@ await step('öğrenci listesi: liste yokken kayıt kapalı; şifresiz satır red
   const plain = await post('/api/teacher/allowlist', { mode: 'replace', entries: [{ schoolNo: '0100', schoolNoSealed: '0100', name: 'Düz Ad' }] }, { token: teacher });
   assert.equal(plain.status, 400, 'şifrelenmemiş liste satırı reddedilmeli');
   const entries = [];
-  for (const s of listed) entries.push({ schoolNo: s.schoolNo, schoolNoSealed: await seal(s.schoolNo, teacherPublic), name: await seal(s.name, teacherPublic) });
+  for (const s of listed) entries.push({ schoolNo: s.schoolNo, schoolNoSealed: await seal(s.schoolNo, teacherPublic), name: await seal(s.name, teacherPublic), nameCheck: s.name });
   const r = await post('/api/teacher/allowlist', { mode: 'replace', entries }, { token: teacher });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.total, listed.length);
@@ -141,6 +141,27 @@ await step('öğrenci listesi: liste yokken kayıt kapalı; şifresiz satır red
   assert.ok(!JSON.stringify(view).includes('Deneme Öğrenci') && !JSON.stringify(view).includes('"0100"'), 'liste görünümünde düz ad/numara yok');
   assert.equal((await get('/api/teacher/allowlist')).status, 401, 'liste yalnız öğretmene');
   assert.equal((await get('/api/info')).data.registrationOpen, true);
+});
+
+await step('ad kontrolü: listedeki numaraya 3 harf farklı ad reddedilir', async () => {
+  const s = students[0];   // "Deneme Öğrenci A"
+  const far = await post('/api/register', await regBody({ ...s, name: 'Deneme Ögrenxy B', section: s.section }));
+  assert.equal(far.status, 403, JSON.stringify(far.data));
+  assert.equal(far.data.reason, 'NAME_MISMATCH');
+  assert.ok(!JSON.stringify(far.data).includes('Deneme Öğrenci'), 'hata listedeki adı açık etmez');
+  const none = await post('/api/register', { ...(await regBody(s)), nameCheck: undefined });
+  assert.equal(none.status, 403, 'ad kontrolü gönderilmezse reddedilir');
+});
+
+await step('ad kontrolünden önce yüklenen satıra öğretmen tarayıcısı sade adı ekler', async () => {
+  const s = { name: 'Deneme Eski Satır', schoolNo: '0888' };
+  // eski biçim: nameCheck olmadan yüklenmiş satırı taklit etmek için önce ekle, sonra kontrolü sonradan gönder
+  const up = await post('/api/teacher/allowlist', { mode: 'add', entries: [{ schoolNo: s.schoolNo, schoolNoSealed: await seal(s.schoolNo, teacherPublic), name: await seal(s.name, teacherPublic) }] }, { token: teacher });
+  assert.equal(up.status, 400, 'yeni yüklemede ad kontrolü zorunlu');
+  const view = (await get('/api/teacher/allowlist', { token: teacher })).data;
+  assert.ok(view.entries.every(e => e.checked && /^[0-9a-f]{64}$/.test(e.key)));
+  const again = await post('/api/teacher/allowlist-checks', { entries: [{ key: view.entries[0].key, nameCheck: 'Başka Ad' }] }, { token: teacher });
+  assert.equal(again.data.updated, 0, 'var olan kontrol değiştirilemez');
 });
 
 await step('listede olmayan numara kayıt olamaz', async () => {

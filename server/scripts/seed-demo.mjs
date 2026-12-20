@@ -42,7 +42,7 @@ const DEMO = [['Ayşe Kaya', '0101', '5-A', '1111'], ['Mert Yılmaz', '0102', '6
 // Kayıt yalnız öğrenci listesindekilere açık: kurgusal listeyi yükle.
 const listKey = (await get('/api/teacher/key', token)).publicKey;
 const roster = [];
-for (const [name, schoolNo] of DEMO) roster.push({ schoolNo, schoolNoSealed: await seal(schoolNo, listKey), name: await seal(name, listKey) });
+for (const [name, schoolNo] of DEMO) roster.push({ schoolNo, schoolNoSealed: await seal(schoolNo, listKey), name: await seal(name, listKey), nameCheck: name });
 await post('/api/teacher/allowlist', { mode: 'replace', entries: roster }, token);
 for (const [name, schoolNo, section, pin] of DEMO) {
   await post('/api/register', { name: await seal(name, info.teacherKey), schoolNo, schoolNoSealed: await seal(schoolNo, info.teacherKey), section, pin, pinRepeat: pin, availability: { 1: { slots: [s1], noneFit: false }, 2: { slots: [s2], noneFit: false } } });

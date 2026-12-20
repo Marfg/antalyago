@@ -14,12 +14,12 @@
  * gönderir, geri sayım ekranda yapılır.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js?v=2026-12-20.5';
-import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-20.5';
-import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-20.5';
-import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-20.5';
-import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-20.5';
-import { json, fail } from './http.js?v=2026-12-20.5';
+import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js?v=2026-12-20.6';
+import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-20.6';
+import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-20.6';
+import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-20.6';
+import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-20.6';
+import { json, fail } from './http.js?v=2026-12-20.6';
 
 const REPORT_RETRY_MS = 10000;
 

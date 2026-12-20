@@ -213,7 +213,7 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
   const { page } = can;
   await page.getByRole('heading', { name: 'Kayıtlar açık' }).waitFor();
   await button(page, 'Turnuvaya kayıt ol').click();
-  await page.locator('#tn-name').fill(CAN.name);
+  await page.locator('#tn-name').fill('Can Doğanay');   // listedeki ad: Can Demir
   await page.locator('#tn-no').fill(CAN.schoolNo);
   await shot(page, '2-kayit-1');
   await button(page, CAN.section).click();
@@ -238,7 +238,18 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
   await page.getByText('Şifreler aynı değil').waitFor();
   await page.locator('#tn-pin2').fill(CAN.pin);
   await button(page, 'Kartımı oluştur').click();
-  await page.getByRole('heading', { name: CAN.name }).waitFor();
+  await page.getByText('Yazdığın ad ve soyad bu okul numarasıyla listede uyuşmuyor.', { exact: false }).waitFor();
+  await shot(page, '2-kayit-ad-uyusmuyor');
+  await button(page, 'Adımı düzelt').click();
+  await page.locator('#tn-name').fill('Can Demr');      // 1 harf eksik: kabul
+  await button(page, 'Devam').click();
+  await page.getByRole('heading', { name: 'Ne zaman oynayabilirsin?' }).waitFor();
+  await button(page, 'Devam').click();
+  await page.locator('#tn-pin').fill(CAN.pin);
+  await page.locator('#tn-pin2').fill(CAN.pin);
+  await button(page, 'Kartımı oluştur').click();
+  await page.getByRole('heading', { name: 'Can Demr' }).waitFor();
+  CAN.listName = CAN.name; CAN.name = 'Can Demr';      // sonraki adımlar öğrencinin yazdığı adı görür
   assert(await page.getByText(`${CAN.section} · turnuva adın:`).count() === 1, 'kartta şube ve takma ad yok');
   assert(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes(CAN.pin), 'şifre tarayıcıda saklanmamalı');
 });
@@ -246,7 +257,7 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
 const info = await call('GET', '/api/info');
 for (const st of OTHERS) {
   await call('POST', '/api/register', { body: {
-    name: await seal(st.name, info.teacherKey), schoolNo: st.schoolNo, schoolNoSealed: await seal(st.schoolNo, info.teacherKey),
+    name: await seal(st.name, info.teacherKey), nameCheck: st.name, schoolNo: st.schoolNo, schoolNoSealed: await seal(st.schoolNo, info.teacherKey),
     section: st.section, pin: st.pin, pinRepeat: st.pin,
     availability: { 1: { slots: [info.slots[1][0].id] }, 2: { slots: [info.slots[2][0].id] } },
   } });
@@ -261,6 +272,8 @@ await test('öğretmen kayıt listesinde adları ve numaraları kendi tarayıcı
     assert(await row.getByRole('cell', { name: st.schoolNo, exact: true }).count() === 1, `${st.name}: numara çözülmedi`);
   }
   assert(!(await page.locator('body').innerText()).includes('agt1.'), 'ekranda ham jeton olmamalı');
+  await page.getByText(`⚠ listede: ${CAN.listName}`).waitFor();
+  await page.getByText('Listedeki adla uyuşmayan kayıt: 1').waitFor();
   await shot(page, '3-kayitlar');
   const raw = JSON.stringify(await call('GET', '/api/teacher/entries', { token: teacherToken }));
   for (const st of ALL) assert(!raw.includes(st.name) && !raw.includes(`"${st.schoolNo}"`), `sunucu yanıtında düz veri: ${st.name}`);

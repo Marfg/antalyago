@@ -41,6 +41,14 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
   sekmesinde listedeki adla uyuşmayan kayıt ⚠ ile gösterilir. Liste
   sohbet ya da depo üzerinden gelmez; öğretmen panelden yükler.
 
+- → Ad kontrolü (PR bekliyor): kayıtta okul numarası birebir, ad listedekinden
+  en çok 2 harf farklı olabilir. Türkçe harfsiz yazım (s/ş, i/ı…), büyük/küçük
+  harf, fazla boşluk ve ad–soyad sırası fark sayılmaz. Karşılaştırma için
+  adın sade biçimi sunucu sırrından türeyen anahtarla (AES-GCM) saklanır;
+  öğrencinin yazdığı düz ad yalnız karşılaştırmada kullanılır. Uyuşmazlıkta
+  hata listedeki adı göstermez. Daha önce yüklenen satırlara sade ad,
+  öğretmen paneli açılınca tarayıcıdan bir kez eklenir.
+
 ### 3. Avatar seçimi
 - Takma adlar "renk + hayvan": 16 renk × 16 hayvan = 256 ad.
 - Kullanıcı avatar görsellerini gönderecek. Öneri: her hayvan için bir

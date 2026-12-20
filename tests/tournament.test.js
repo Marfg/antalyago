@@ -13,7 +13,7 @@ import { maxWeightMatching } from '../core/tournament/matching.js';
 import { pairRound, buildHistory, checkFeasibility, seededRandom } from '../core/tournament/pairing.js';
 import { computeStandings, standingsCsv } from '../core/tournament/standings.js';
 import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, previewCorrection, applyCorrection } from '../core/tournament/rounds.js';
-import { validateRegistration, validateIdentity, createRegistry, registerEntry, assignNickname, rulesSummary, parseRoster, sameName } from '../core/tournament/registration.js';
+import { validateRegistration, validateIdentity, createRegistry, registerEntry, assignNickname, rulesSummary, parseRoster, sameName, namesMatch, nameCheckForm, editDistance } from '../core/tournament/registration.js';
 import { seal, open, isSealed, isPublicJwk, isWrappedKey, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText } from '../core/tournament/seal.js';
 import { createChat, sendChat, chatHistory, muteChat, reportChat, systemMessage, clearChatOnFinish, disableChat } from '../core/tournament/chat.js';
 
@@ -167,6 +167,18 @@ test('liste adı karşılaştırması büyük/küçük harf ve Türkçe İ/ı fa
   assert.ok(sameName('ayşe  KAYA', 'Ayşe Kaya'));
   assert.ok(sameName('İSMAİL IŞIK', 'ismail ışık'));
   assert.ok(!sameName('Ayşe Kaya', 'Ayşe Kara'));
+});
+test('kayıtta ad kontrolü: en çok 2 harf farkı, Türkçe harf ve sıra farkı sayılmaz', () => {
+  assert.equal(nameCheckForm('  AYŞEGÜL  Şahin-Işık '), 'aysegul sahin isik');
+  assert.equal(editDistance('kaya', 'kara'), 1);
+  assert.ok(namesMatch('Aysegul Sahin', 'Ayşegül Şahin'), 'Türkçe harfsiz yazım');
+  assert.ok(namesMatch('Ayşe Kya', 'Ayşe Kaya'), '1 harf eksik');
+  assert.ok(namesMatch('Ayse Kayaa', 'Ayşe Kaya'), '1 harf fazla');
+  assert.ok(namesMatch('Aüşe Kara', 'Ayşe Kaya'), '2 harf farklı');
+  assert.ok(namesMatch('Kaya Ayşe', 'Ayşe Kaya'), 'soyad önce');
+  assert.ok(!namesMatch('Aüşe Kora', 'Ayşe Kaya'), '3 harf fark');
+  assert.ok(!namesMatch('Mert Yılmaz', 'Ayşe Kaya'));
+  assert.ok(!namesMatch('', 'Ayşe Kaya'));
 });
 test('takma adlar benzersiz', () => {
   const used = new Set();

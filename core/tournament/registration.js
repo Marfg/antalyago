@@ -12,9 +12,9 @@
  * olduğu için `registerEntry` orada atomiktir: aynı numarayla eşzamanlı iki
  * başvurudan yalnız biri kart oluşturur, ikincisi mevcut kaydı değiştirmez.
  */
-import { isValidSection } from './config.js?v=2026-12-20.5';
-import { isSealed } from './seal.js?v=2026-12-20.5';
-import { seededRandom } from './pairing.js?v=2026-12-20.5';
+import { isValidSection } from './config.js?v=2026-12-20.6';
+import { isSealed } from './seal.js?v=2026-12-20.6';
+import { seededRandom } from './pairing.js?v=2026-12-20.6';
 
 export const MESSAGES = Object.freeze({
   NAME_REQUIRED: 'Adını ve soyadını yaz.',
@@ -60,6 +60,38 @@ export function parseRoster(text) {
     rows.push({ ...id.value, line });
   });
   return { rows, errors };
+}
+
+/**
+ * Ad karşılaştırma biçimi: küçük harf, Türkçe harfler sade (ç→c, ğ→g, ı→i,
+ * ö→o, ş→s, ü→u), harf dışı işaretler atılır, boşluklar teke iner.
+ */
+export function nameCheckForm(name) {
+  return String(name ?? '').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/ı/g, 'i').replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** İki dizgi arasındaki harf farkı (ekleme, silme ya da değiştirme sayısı). */
+export function editDistance(a, b) {
+  a = [...a]; b = [...b];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * Öğrencinin yazdığı ad listedekiyle uyuşuyor mu? En çok `tolerance` harf farkı
+ * kabul edilir; ad ve soyadın yer değiştirmesi ("Kaya Ayşe") fark sayılmaz.
+ */
+export function namesMatch(typed, listed, tolerance = 2) {
+  const a = nameCheckForm(typed), b = nameCheckForm(listed);
+  if (!a || !b) return false;
+  const sorted = s => s.split(' ').sort().join(' ');
+  return Math.min(editDistance(a, b), editDistance(sorted(a), sorted(b))) <= tolerance;
 }
 
 /** Aynı kişi mi? Büyük/küçük harf, Türkçe İ/ı ve fazla boşluk farkı yok sayılır. */
