@@ -181,11 +181,11 @@ await step('liste dışı şube sunucuda reddedilir', async () => {
 
 await step('16 kurgusal öğrenci kaydolur; kart hemen açılır, şifre hiçbir yanıtta yok', async () => {
   for (const s of students) {
-    const r = await post('/api/register', await regBody(s, { availability: { 1: { slots: [slotR1] }, 2: { slots: [slotR2] } } }));
+    const r = await post('/api/register', await regBody(s, { animal: 'Kirpi', availability: { 1: { slots: [slotR1] }, 2: { slots: [slotR2] } } }));
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.ok(!JSON.stringify(r.data).includes(`"${s.pin}"`));
     assert.equal(r.data.card.section, s.section);
-    assert.match(r.data.card.nickname, /^\S+ \S+/);
+    assert.match(r.data.card.nickname, /^\S+ Kirpi$/, 'seçilen hayvan; 16 Kirpi 16 ayrı renk alır');
     assert.equal(r.data.card.name, undefined, 'kart sunucudan ad döndürmemeli');
     tokens.set(s.schoolNo, r.data.token);
   }
@@ -241,6 +241,16 @@ await step('yetkisiz okumalar reddedilir', async () => {
 });
 
 let round1;
+await step('avatar: kayıtta seçilen hayvan takma ada yansır; ilk tur öncesi değiştirilebilir', async () => {
+  const t = tokens.get(students[0].schoolNo);
+  const bad = await post('/api/avatar', { animal: 'Ejderha' }, { token: t });
+  assert.equal(bad.status, 400);
+  const ok = await post('/api/avatar', { animal: 'Penguen' }, { token: t });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.match(ok.data.card.nickname, /^\S+ Penguen$/);
+  assert.equal(ok.data.card.avatarEditable, true);
+});
+
 await step('1. tur taslağı: 8 masa, ortak saat; iki kez yayın aynı masaları döndürür', async () => {
   const d = await post('/api/teacher/draft', {}, { token: teacher });
   assert.equal(d.status, 200, JSON.stringify(d.data));
@@ -252,6 +262,8 @@ await step('1. tur taslağı: 8 masa, ortak saat; iki kez yayın aynı masaları
   assert.ok(b.data.duplicate);
   assert.deepEqual(a.data.matches, b.data.matches);
   round1 = d.data.round;
+  const locked = await post('/api/avatar', { animal: 'Kirpi' }, { token: tokens.get(students[0].schoolNo) });
+  assert.equal(locked.status, 409, 'ilk tur yayımlanınca avatar değişmez');
 });
 
 let blackToken, whiteToken, otherToken, matchId, publicId;

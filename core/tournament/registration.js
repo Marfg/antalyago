@@ -12,9 +12,9 @@
  * olduğu için `registerEntry` orada atomiktir: aynı numarayla eşzamanlı iki
  * başvurudan yalnız biri kart oluşturur, ikincisi mevcut kaydı değiştirmez.
  */
-import { isValidSection } from './config.js?v=2026-12-20.7';
-import { isSealed } from './seal.js?v=2026-12-20.7';
-import { seededRandom } from './pairing.js?v=2026-12-20.7';
+import { isValidSection } from './config.js?v=2026-12-20.8';
+import { isSealed } from './seal.js?v=2026-12-20.8';
+import { seededRandom } from './pairing.js?v=2026-12-20.8';
 
 export const MESSAGES = Object.freeze({
   NAME_REQUIRED: 'Adını ve soyadını yaz.',
@@ -142,18 +142,37 @@ export function registerEntry(registry, value, { id, nickname, now }) {
 }
 
 const COLORS = ['Kızıl', 'Mavi', 'Yeşil', 'Sarı', 'Mor', 'Turuncu', 'Gümüş', 'Altın', 'Lacivert', 'Pembe', 'Beyaz', 'Kara', 'Gri', 'Turkuaz', 'Bordo', 'Bronz'];
-const ANIMALS = ['Kartal', 'Turna', 'Tilki', 'Kaplan', 'Yunus', 'Baykuş', 'Ceylan', 'Panda', 'Şahin', 'Kunduz', 'Atmaca', 'Sincap', 'Leylek', 'Vaşak', 'Ahtapot', 'Martı'];
+/** Öğrencinin kayıtta seçtiği avatar hayvanları (her biri görselde kolay ayrışır). */
+export const ANIMALS = ['Kartal', 'Turna', 'Tilki', 'Kaplan', 'Yunus', 'Baykuş', 'Ceylan', 'Panda', 'Kirpi', 'Kunduz', 'Kaplumbağa', 'Sincap', 'Leylek', 'Vaşak', 'Ahtapot', 'Penguen'];
+export const isAnimal = a => ANIMALS.includes(a);
 
-/** Sunucunun atadığı benzersiz "renk + hayvan" takma adı (256 seçenek, sonra sayı eklenir). */
-export function assignNickname(used, seed) {
+/**
+ * Benzersiz "renk + hayvan" takma adı. Öğrenci hayvanını seçtiyse renk o
+ * hayvanın boştaki renklerinden rastgele verilir (hayvan başına 16 renk; hepsi
+ * doluysa sonuna sayı eklenir). Seçim yoksa hayvan da rastgeledir.
+ */
+export function assignNickname(used, seed, animal = null) {
   const rnd = seededRandom(seed);
+  const animals = isAnimal(animal) ? [animal] : ANIMALS;
   for (let tries = 0; tries < 512; tries++) {
-    const name = `${COLORS[Math.floor(rnd() * COLORS.length)]} ${ANIMALS[Math.floor(rnd() * ANIMALS.length)]}`;
+    const name = `${COLORS[Math.floor(rnd() * COLORS.length)]} ${animals[Math.floor(rnd() * animals.length)]}`;
     if (!used.has(name)) return name;
   }
+  for (const c of COLORS) for (const a of animals) if (!used.has(`${c} ${a}`)) return `${c} ${a}`;
   for (let k = 2; ; k++) {
-    for (const c of COLORS) for (const a of ANIMALS) if (!used.has(`${c} ${a} ${k}`)) return `${c} ${a} ${k}`;
+    for (const c of COLORS) for (const a of animals) if (!used.has(`${c} ${a} ${k}`)) return `${c} ${a} ${k}`;
   }
+}
+
+/** Takma adın hayvanını değiştirir (tur yayımlanmadan önce); renk yeniden atanır. */
+export function changeAnimal(registry, id, animal, seed) {
+  const e = registry.byId.get(id);
+  if (!e || !isAnimal(animal)) return { ok: false, reason: 'INVALID_ANIMAL' };
+  if (String(e.nickname).split(' ')[1] === animal) return { ok: true, entry: e };
+  registry.nicknames.delete(e.nickname);
+  e.nickname = assignNickname(registry.nicknames, seed, animal);
+  registry.nicknames.add(e.nickname);
+  return { ok: true, entry: e };
 }
 
 /** Kayıt sayfasında gösterilecek kural özeti (yönetici kayıt açmadan önce görür). */

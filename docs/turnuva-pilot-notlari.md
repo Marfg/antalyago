@@ -59,6 +59,12 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
   sunucuca atanır; takma ad yine benzersiz kalır.
 - Avatar kartta, maç ekranında oyuncu adlarının yanında ve canlı
   masalarda görünür.
+- → Karar (2026-12-20): öğrenci seçer. Kayıtın 3. adımında 16 hayvandan
+  birini seçer, renk sunucuca boştakilerden verilir; ilk tur yayımlanana
+  dek karttan "Avatarımı değiştir". Hayvanlar: Kartal, Turna, Tilki, Kaplan,
+  Yunus, Baykuş, Ceylan, Panda, Kirpi, Kunduz, Kaplumbağa, Sincap, Leylek,
+  Vaşak, Ahtapot, Penguen (Şahin, Atmaca, Martı çıktı: emojide Kartal ve
+  Turna ile aynı görünüyordu). Görseller gelene kadar emoji.
 
 ### 4. Mobilde orantısız satırlar
 - Yeni sayfada telefonda birkaç satırın orantısı bozuk. Kullanıcıdan

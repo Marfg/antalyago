@@ -260,3 +260,12 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 /* Öğrenci listesi */
 .tn-roster { min-height: 160px; font-family: ui-monospace, Consolas, monospace; font-size: .92rem; white-space: pre; resize: vertical; }
 .tn-mismatch { display: block; color: var(--danger); font-size: .82rem; font-weight: 700; }
+
+/* Avatar seçimi */
+.tn-animals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.tn-animal { display: grid; justify-items: center; gap: 4px; padding: 10px 4px; border: 2px solid var(--border); border-radius: 14px; background: var(--surface, transparent); color: var(--text-primary); font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; }
+.tn-animal .tn-avatar { --ring: var(--border); }
+.tn-animal.on { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 16%, transparent); }
+.tn-animal.on .tn-avatar { --ring: var(--primary); }
+.tn-animal:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 380px) { .tn-animal .tn-avatar-md { width: 44px; height: 44px; font-size: 24px; } }
