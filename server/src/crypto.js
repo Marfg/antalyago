@@ -44,6 +44,26 @@ export async function schoolNoKey(schoolNo, pepper) {
   return toHex(await hmac(enc.encode(pepper), enc.encode(`okul-no:${schoolNo}`)));
 }
 
+/**
+ * Liste adının sunucu kopyası: kayıtta ad kontrolü (2 harf payı) yapılabilsin
+ * diye adın sade biçimi sunucu sırrından türeyen anahtarla AES-GCM ile saklanır.
+ * Öğretmen anahtarıyla şifreli asıl ad ayrıca durur.
+ */
+async function nameKey(pepper) {
+  return crypto.subtle.importKey('raw', await hmac(enc.encode(pepper), enc.encode('liste-ad-anahtari')), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+export async function sealForServer(text, pepper) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await nameKey(pepper), enc.encode(text));
+  return `${toHex(iv)}.${toHex(ct)}`;
+}
+export async function openForServer(token, pepper) {
+  const [iv, ct] = String(token || '').split('.');
+  if (!iv || !ct) return null;
+  try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromHex(iv) }, await nameKey(pepper), fromHex(ct))); }
+  catch { return null; }
+}
+
 export const PIN_ITERATIONS = 20000;
 export const TEACHER_ITERATIONS = 60000;
 

@@ -16,13 +16,13 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.5';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.5';
-import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.5';
-import { validateIdentity, parseRoster, sameName } from '../../core/tournament/registration.js?v=2026-12-20.5';
-import { renderBoard, coordName } from './board.js?v=2026-12-20.5';
-import { avatar } from './avatar.js?v=2026-12-20.5';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.5';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.6';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.6';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.6';
+import { validateIdentity, parseRoster, sameName } from '../../core/tournament/registration.js?v=2026-12-20.6';
+import { renderBoard, coordName } from './board.js?v=2026-12-20.6';
+import { avatar } from './avatar.js?v=2026-12-20.6';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.6';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -278,12 +278,14 @@ function registerStep(n) {
     submit.disabled = true;
     try {
       const [sealedName, sealedNo] = await Promise.all([seal(draft.name, info.teacherKey), seal(draft.schoolNo, info.teacherKey)]);
-      await api.register({ name: sealedName, schoolNoSealed: sealedNo, schoolNo: draft.schoolNo, section: draft.section, pin: pin.value, pinRepeat: pin2.value, availability: draft.avail }, draft.name);
+      await api.register({ name: sealedName, nameCheck: draft.name, schoolNoSealed: sealedNo, schoolNo: draft.schoolNo, section: draft.section, pin: pin.value, pinRepeat: pin2.value, availability: draft.avail }, draft.name);
       try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* */ }
       go('kart');
     } catch (e) {
       showError(err, e); submit.disabled = false;
-      if (e.data?.reason === 'NOT_ON_LIST' || e.data?.error === 'NOT_ON_LIST') err.append(' ', btn('Numaramı düzelt', () => go('kayit-1'), 'tn-link'));
+      const why = e.data?.reason || e.data?.error;
+      if (why === 'NOT_ON_LIST') err.append(' ', btn('Numaramı düzelt', () => go('kayit-1'), 'tn-link'));
+      if (why === 'NAME_MISMATCH') err.append(' ', btn('Adımı düzelt', () => go('kayit-1'), 'tn-link'));
     }
   }, 'tn-btn tn-primary tn-big');
   screen(...stepHeader(3, 'Şifreni oluştur'),
@@ -807,6 +809,7 @@ async function teacher(tab) {
     h('nav', { class: 'tn-tabs', 'aria-label': 'Öğretmen bölümleri' }, tabs.map(([id, label]) => h('a', { href: `#ogretmen/${id}`, class: id === tab ? 'on' : '', 'aria-current': id === tab ? 'page' : null, text: label }))),
     body);
   try {
+    await backfillNameChecks().catch(e => { if (e.status === 401) throw e; });
     if (tab === 'liste') await teacherRoster(body);
     else if (tab === 'kayitlar') await teacherEntries(body);
     else if (tab === 'tur') await teacherRound(body);
@@ -826,6 +829,17 @@ async function readListFile(file) {
   const buf = await file.arrayBuffer();
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
   catch { return new TextDecoder('windows-1254').decode(buf); } // Türkçe Excel CSV'si
+}
+
+/* Ad kontrolünden önce yüklenen liste satırları: öğretmen paneli açıldığında
+   adların sade biçimi bir kez sunucuya eklenir (kayıtta 2 harf paylı kontrol için). */
+let nameChecksDone = false;
+async function backfillNameChecks() {
+  if (nameChecksDone) return;
+  const d = await T.allowlist();
+  const unchecked = d.entries.filter(e => !e.checked && typeof e.name === 'string' && e.name !== '(çözülemedi)' && !isSealed(e.name));
+  if (unchecked.length) await api.teacher.addNameChecks(unchecked.map(e => ({ key: e.key, nameCheck: e.name })));
+  nameChecksDone = true;
 }
 
 async function teacherRoster(body, show = 'all') {
@@ -867,7 +881,7 @@ async function teacherRoster(body, show = 'all') {
     try {
       const pub = (await api.info()).teacherKey || (await T.key()).publicKey;
       const entries = [];
-      for (const r of parsed.rows) entries.push({ schoolNo: r.schoolNo, schoolNoSealed: await seal(r.schoolNo, pub), name: await seal(r.name, pub) });
+      for (const r of parsed.rows) entries.push({ schoolNo: r.schoolNo, schoolNoSealed: await seal(r.schoolNo, pub), name: await seal(r.name, pub), nameCheck: r.name });
       const res = await api.teacher.saveAllowlist(entries, mode);
       info = await api.info();
       await teacherRoster(body);
@@ -878,7 +892,7 @@ async function teacherRoster(body, show = 'all') {
     h('section', { class: `tn-card${d.total ? '' : ' tn-warn'}` },
       h('h2', { text: 'Öğrenci listesi' }),
       h('p', { class: 'tn-big-text', text: d.total ? `Listede ${d.total} öğrenci · ${reg} tanesi kayıt oldu` : 'Henüz liste yok. Liste yüklenmeden kayıt açılmaz.' }),
-      h('p', { class: 'tn-note', text: 'Yalnız bu listedeki okul numaraları kayıt olabilir. Adlar ve numaralar bu tarayıcıda şifrelenir; sunucu açamaz.' })),
+      h('p', { class: 'tn-note', text: 'Yalnız bu listedeki okul numaraları kayıt olabilir; öğrencinin yazdığı ad listedekinden en çok 2 harf farklı olabilir. Adlar ve numaralar bu tarayıcıda öğretmen anahtarıyla şifrelenir; ad kontrolü için adın sade bir kopyası sunucu anahtarıyla saklanır.' })),
     h('section', { class: 'tn-card' },
       h('h2', { text: d.total ? 'Liste ekle ya da güncelle' : 'Listeyi yükle' }),
       h('label', { for: 'tn-roster', text: 'Excel\'den yapıştırın: ad, soyad ve okul numarası sütunları' }), text,

@@ -13,14 +13,14 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-20.5';
-import { validateRegistration, registerEntry, assignNickname, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-20.5';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-20.5';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-20.5';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey } from './crypto.js?v=2026-12-20.5';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-20.5';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-20.5';
-import { json, fail, readJson } from './http.js?v=2026-12-20.5';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-20.6';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-20.6';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-20.6';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-20.6';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-20.6';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-20.6';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-20.6';
+import { json, fail, readJson } from './http.js?v=2026-12-20.6';
 
 const DAY = 86400000;
 const STUDENT_SESSION_MS = 14 * DAY;
@@ -251,7 +251,15 @@ export class TournamentObject extends DurableObject {
     const v = validateRegistration(body, this.cfg);
     if (!v.ok) return fail(400, 'INVALID', { errors: v.errors, messages: v.errors.map(e => MESSAGES[e]) });
     const lookupKey = await schoolNoKey(v.value.schoolNo, this.pepper());
-    if (!this.allow[lookupKey]) return fail(403, 'NOT_ON_LIST', { message: 'Bu okul numarası turnuva listesinde yok. Numaranı kontrol et; doğruysa turnuva öğretmenine danış.' });
+    const listed = this.allow[lookupKey];
+    if (!listed) return fail(403, 'NOT_ON_LIST', { message: 'Bu okul numarası turnuva listesinde yok. Numaranı kontrol et; doğruysa turnuva öğretmenine danış.' });
+    // Ad kontrolü: düz ad yalnız bu karşılaştırma için gelir, saklanmaz. En çok 2 harf farkı.
+    if (listed.check) {
+      const listedName = await openForServer(listed.check, this.pepper());
+      if (listedName !== null && !namesMatch(String(body?.nameCheck ?? ''), listedName)) {
+        return fail(403, 'NAME_MISMATCH', { message: 'Yazdığın ad ve soyad bu okul numarasıyla listede uyuşmuyor. Adını ve soyadını okul kaydındaki gibi yaz; sorun sürerse turnuva öğretmenine danış.' });
+      }
+    }
     // Denetim ve ekleme arasında await yok: eşzamanlı ikinci başvuru burada durur.
     // Ad ve numara öğretmen anahtarıyla şifreli jeton olarak saklanır; düz numara saklanmaz.
     const id = randomHex(8);
@@ -431,7 +439,7 @@ export class TournamentObject extends DurableObject {
   /* ── Öğretmen ── */
 
   async teacher(route, method, request, now) {
-    const body = method === 'POST' ? await readJson(request, route === 'allowlist' ? 1_500_000 : 32768) : null;
+    const body = method === 'POST' ? await readJson(request, route.startsWith('allowlist') ? 1_500_000 : 32768) : null;
     const nameOf = id => { const e = this.reg.byId.get(id); return e ? { name: e.name, section: e.section, nickname: e.nickname } : { name: '?', section: '', nickname: '' }; };
     switch (`${method} ${route}`) {
       case 'GET key': return json({ publicKey: this.settings.teacherKey?.publicJwk || null, wrapped: this.settings.teacherKey?.wrapped || null, locked: this.reg.byId.size > 0 });
@@ -449,6 +457,7 @@ export class TournamentObject extends DurableObject {
       case 'GET entries': return json(this.entriesView());
       case 'GET allowlist': return json(this.allowlistView());
       case 'POST allowlist': return this.saveAllowlist(body, now);
+      case 'POST allowlist-checks': return this.addNameChecks(body, now);
       case 'POST registration': this.settings.registrationOpen = Boolean(body.open); this.audit('registration', { open: this.settings.registrationOpen }, now); await this.saveCore(); return json({ ok: true });
       case 'POST verify': {
         const e = this.reg.byId.get(body.entryId);
@@ -519,8 +528,9 @@ export class TournamentObject extends DurableObject {
     const bad = [];
     for (const [i, r] of rows.entries()) {
       const no = String(r?.schoolNo ?? '').trim();
-      if (!/^\d{1,8}$/.test(no) || !isSealed(r?.name) || !isSealed(r?.schoolNoSealed)) { bad.push(i + 1); continue; }
-      next[await schoolNoKey(no, this.pepper())] = { name: r.name, schoolNo: r.schoolNoSealed, addedAt: now };
+      const check = nameCheckForm(r?.nameCheck);
+      if (!/^\d{1,8}$/.test(no) || !isSealed(r?.name) || !isSealed(r?.schoolNoSealed) || check.length < 3) { bad.push(i + 1); continue; }
+      next[await schoolNoKey(no, this.pepper())] = { name: r.name, schoolNo: r.schoolNoSealed, check: await sealForServer(check, this.pepper()), addedAt: now };
     }
     if (bad.length) return fail(400, 'INVALID_ROWS', { rows: bad.slice(0, 20), message: `Okunamayan satırlar: ${bad.slice(0, 20).join(', ')}` });
     this.allow = next;
@@ -534,9 +544,22 @@ export class TournamentObject extends DurableObject {
       total: Object.keys(this.allow).length,
       entries: Object.entries(this.allow).map(([k, v]) => {
         const e = this.reg.bySchoolNo.get(k);
-        return { name: v.name, schoolNo: v.schoolNo, registered: Boolean(e), entryId: e?.id || null };
+        return { key: k, name: v.name, schoolNo: v.schoolNo, registered: Boolean(e), entryId: e?.id || null, checked: Boolean(v.check) };
       }),
     };
+  }
+
+  /** Ad kontrolü eklenmeden önce yüklenmiş satırlar: öğretmen tarayıcısı adların sade biçimini gönderir. */
+  async addNameChecks(body, now) {
+    const rows = Array.isArray(body?.entries) ? body.entries.slice(0, 2000) : [];
+    let n = 0;
+    for (const r of rows) {
+      const v = this.allow[r?.key], check = nameCheckForm(r?.nameCheck);
+      if (!v || v.check || check.length < 3) continue;
+      v.check = await sealForServer(check, this.pepper()); n++;
+    }
+    if (n) { this.audit('allowlistChecks', { rows: n }, now); await Promise.all([this.saveAllow(), this.saveCore()]); }
+    return json({ ok: true, updated: n });
   }
 
   entriesView() {

@@ -106,6 +106,7 @@ export function createClient(base = apiBase()) {
       entries: () => get('/api/teacher/entries'),
       allowlist: () => get('/api/teacher/allowlist'),
       saveAllowlist: (entries, mode) => post('/api/teacher/allowlist', { entries, mode }),
+      addNameChecks: entries => post('/api/teacher/allowlist-checks', { entries }),
       setRegistration: open => post('/api/teacher/registration', { open }),
       verify: (entryId, verified, active) => post('/api/teacher/verify', { entryId, verified, active }),
       resetPin: entryId => post('/api/teacher/reset-pin', { entryId }),
