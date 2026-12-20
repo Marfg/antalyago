@@ -112,10 +112,10 @@ dokunur, ayrıca konuşulmalı); seyirci için hamle inceleme düğmeleri;
 genel puan durumu sayfası; öğretmen duyurusu.
 
 ## Pilot sonrası (unutulmasın)
-- Test verisi "pilot" turnuvasında kalıyor; kayıt silme yok ve 1. tur
-  kullanıldı. Gerçek turnuva için `TOURNAMENT_ID` yeni bir değere alınıp
-  sunucu yeniden dağıtılacak; öğretmen ad şifreleme anahtarını yeniden
-  oluşturacak.
+- ~~Yeni turnuva kimliği~~ → yapıldı (20 Aralık): üretimde
+  `TOURNAMENT_ID = "okul-2026-12"`; pilot verisi "pilot" kimliğinde ayrı
+  kaldı. Öğretmen panelde ad şifreleme anahtarını yeniden oluşturacak;
+  kayıt ancak o zaman açılır.
 - Öğretmen giriş parolası ve doğrulama anahtarı 19 Aralık'ta sohbette ekran
   görüntüsüyle paylaşıldı: gerçek kayıtlardan önce
   `npm run secrets:prod -- --yeni-ogretmen` ile yenilenmeli.
