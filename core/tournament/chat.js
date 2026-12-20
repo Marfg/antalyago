@@ -25,6 +25,7 @@ export const SYSTEM_MESSAGES = Object.freeze({
   paused: 'Öğretmen maçı duraklattı.',
   resumed: 'Maç devam ediyor.',
   counting: 'İki pas verildi. Sayım başladı.',
+  backToPlay: 'Sayım kabul edilmedi. Oyun kaldığı yerden sürüyor.',
   refereeCalled: 'Hakem çağrıldı.',
   chatDisabled: 'Öğretmen bu masanın sohbetini kapattı.',
 });

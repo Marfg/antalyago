@@ -100,8 +100,30 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tn-history { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 
 /* Maç */
-.tn-matchgrid { display: grid; gap: 16px; }
-@media (min-width: 900px) { .tn-matchgrid { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; } }
+.tn-matchgrid { display: grid; gap: 14px; }
+/* Oyuncu kartları: masaüstünde tahtanın iki yanında, telefonda üstünde yan yana. */
+.tn-arena { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; grid-template-areas: "b w" "board board"; align-items: stretch; }
+.tn-arena > .tn-pcard-black { grid-area: b; }
+.tn-arena > .tn-pcard-white { grid-area: w; }
+.tn-arena > .tn-boardhost { grid-area: board; }
+@media (min-width: 900px) {
+  .tn-arena { grid-template-columns: 210px minmax(0, 1fr) 210px; grid-template-areas: "b board w"; align-items: center; }
+}
+.tn-pcard { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 10px; text-align: center; background: var(--surface); border: 2px solid var(--border); border-radius: 18px; min-width: 0; transition: border-color .2s, box-shadow .2s; }
+.tn-pcard.tn-active { border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 25%, transparent); }
+.tn-pname { font-weight: 800; font-size: 1.05rem; line-height: 1.25; overflow-wrap: anywhere; }
+.tn-pcolor { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--text-muted, inherit); }
+.tn-pcard .tn-clock { font-size: 1.6rem; padding: 4px 12px; }
+.tn-avatar { display: grid; place-items: center; border-radius: 50%; background: var(--surface-2, #f3efe6); border: 5px solid var(--ring); overflow: hidden; line-height: 1; }
+.tn-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.tn-avatar-lg { width: 84px; height: 84px; font-size: 46px; }
+.tn-avatar-md { width: 52px; height: 52px; font-size: 28px; }
+@media (max-width: 899px) {
+  .tn-pcard { padding: 10px 8px; gap: 4px; }
+  .tn-avatar-lg { width: 56px; height: 56px; font-size: 30px; border-width: 4px; }
+  .tn-pname { font-size: .95rem; }
+  .tn-pcard .tn-clock { font-size: 1.3rem; }
+}
 .tn-matchmain { display: flex; flex-direction: column; gap: 10px; }
 .tn-matchtitle { font-size: 1.2rem !important; }
 .tn-players { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -130,14 +152,18 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tb-b circle:not(.tb-shadow) { fill: #1c1a1f; }
 .tb-w circle:not(.tb-shadow) { fill: #fbfaf7; stroke: #8a8590; stroke-width: .8; }
 .tb-dead { opacity: .4; }
+.tb-hint { fill: rgba(242, 140, 40, .35); stroke: #f28c28; stroke-width: 3; }
+.tn-hints { border-color: #f28c28; }
+.tn-hints b { display: block; margin-bottom: 6px; }
 .tb-last-on-b { fill: none; stroke: #fff; stroke-width: 2.4; }
 .tb-last-on-w { fill: none; stroke: #1c1a1f; stroke-width: 2.4; }
 .tb-area-b { fill: #1c1a1f; opacity: .75; }
 .tb-area-w { fill: #fff; stroke: #555; stroke-width: .8; opacity: .9; }
 .tb-hit { fill: transparent; cursor: pointer; }
+/* İmleç: sıradaki rengin yarı saydam hayalet taşı. */
 @media (hover: hover) {
-  .tb-hover-black:hover { fill: rgba(28, 26, 31, .35); }
-  .tb-hover-white:hover { fill: rgba(255, 255, 255, .55); }
+  .tb-hover-black:hover { fill: rgba(28, 26, 31, .55); }
+  .tb-hover-white:hover { fill: rgba(255, 255, 255, .8); stroke: #8a8590; stroke-width: .8; }
 }
 
 /* Sohbet */

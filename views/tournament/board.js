@@ -49,6 +49,10 @@ export function renderBoard(host, s) {
     g.append(el('circle', { cx: pad + x * cell, cy: pad + y * cell, r: 18.5 }));
     svg.append(g);
   });
+  // Sayım ipuçları: sınırı açık noktalar ve tek nefesi kalmış grubun nefesi.
+  for (const p of s.hints || []) {
+    svg.append(el('circle', { cx: pad + p.x * cell, cy: pad + p.y * cell, r: 9, class: 'tb-hint' }));
+  }
   const lm = s.lastMove;
   if (lm && !lm.pass && lm.x !== undefined) {
     svg.append(el('circle', { cx: pad + lm.x * cell, cy: pad + lm.y * cell, r: 6.5, class: lm.color === 'black' ? 'tb-last-on-b' : 'tb-last-on-w' }));
@@ -57,7 +61,7 @@ export function renderBoard(host, s) {
     svg.classList.add('tb-interactive');
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const hit = el('rect', { x: pad + x * cell - cell / 2, y: pad + y * cell - cell / 2, width: cell, height: cell, class: `tb-hit${s.hoverColor ? ` tb-hover-${s.hoverColor}` : ''}`, tabindex: -1 });
+        const hit = el('rect', { x: pad + x * cell - cell / 2, y: pad + y * cell - cell / 2, width: cell, height: cell, rx: cell / 2, class: `tb-hit${s.hoverColor ? ` tb-hover-${s.hoverColor}` : ''}`, tabindex: -1 });
         hit.setAttribute('aria-label', coordName(x, y, size));
         hit.addEventListener('click', () => s.onTap(x, y));
         svg.append(hit);

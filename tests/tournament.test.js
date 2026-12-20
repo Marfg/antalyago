@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { SECTIONS, createTournamentConfig } from '../core/tournament/config.js';
-import { BLACK, WHITE, createBoard, tryMove, commitMove, areaScore, decideByScore, positionKey, pointOf } from '../core/tournament/rules.js';
+import { BLACK, WHITE, createBoard, tryMove, commitMove, areaScore, decideByScore, positionKey, pointOf, countingIssues } from '../core/tournament/rules.js';
 import { createClock, startClock, chargeTurn } from '../core/tournament/clock.js';
 import { createMatch, applyCommand, tick, publicView, rebuildBoard, resultRecord, nextAlarm } from '../core/tournament/match.js';
 import { maxWeightMatching } from '../core/tournament/matching.js';
@@ -343,6 +343,68 @@ test('iki pas → sayım; itiraz → hakem; sonuç kendiliğinden kesinleşmez',
   assert.equal(m.result, null);
   const v = publicView(m, 'yayin-1', T0);
   assert.equal(v.grid.length, 81, 'hakem ve izleyici aynı 81 kesişimi görür');
+});
+test('sayımda oyuncu "oyuna devam" der: işaretler silinir, sıra son pas verenin rakibinde, saat işler', () => {
+  const m = started();
+  play(m, B, 4, 4, T0 + 1000); play(m, W, 2, 2, T0 + 2000);
+  pass(m, B, T0 + 3000); pass(m, W, T0 + 4000);
+  applyCommand(m, { type: 'markDead', actor: B, x: 2, y: 2 }, T0 + 5000);
+  applyCommand(m, { type: 'confirmScore', actor: B, deadVersion: 1 }, T0 + 6000);
+  const r = applyCommand(m, { type: 'resumePlay', actor: W }, T0 + 7000);
+  assert.ok(r.ok);
+  assert.equal(m.phase, 'playing');
+  assert.equal(m.counting, null);
+  assert.equal(m.passes, 0);
+  assert.equal(m.toPlay, BLACK, 'beyaz son pas verdi, sıra siyahta');
+  assert.equal(m.clock.running, BLACK);
+  assert.ok(play(m, B, 6, 6, T0 + 8000).ok);
+  pass(m, W, T0 + 9000);
+  assert.equal(m.phase, 'playing', 'tek pas yeniden sayıma götürmez');
+  pass(m, B, T0 + 10000);
+  assert.equal(m.phase, 'counting');
+  assert.equal(applyCommand(m, { type: 'resumePlay', actor: { role: 'spectator' } }, T0 + 11000).reason, 'FORBIDDEN');
+});
+test('öğretmen hakem incelemesindeki masayı oyuna döndürür; oyuncu incelemeden döndüremez', () => {
+  const m = started();
+  play(m, B, 4, 4, T0 + 1000);
+  pass(m, W, T0 + 2000); pass(m, B, T0 + 3000);
+  applyCommand(m, { type: 'disputeScore', actor: W }, T0 + 4000);
+  assert.equal(m.phase, 'review');
+  assert.equal(applyCommand(m, { type: 'resumePlay', actor: B }, T0 + 5000).reason, 'NOT_COUNTING');
+  assert.equal(applyCommand(m, { type: 'resumeGame', actor: B, note: 'x' }, T0 + 5000).reason, 'FORBIDDEN');
+  assert.ok(applyCommand(m, { type: 'resumeGame', actor: TEACHER, note: 'devam' }, T0 + 6000).ok);
+  assert.equal(m.phase, 'playing');
+  assert.equal(m.referee.requested, false);
+  assert.equal(m.toPlay, WHITE, 'siyah son pas verdi, sıra beyazda');
+  assert.equal(m.resumes.at(-1).why, 'RESUMED_TEACHER');
+});
+test('sayım ipucu: açık sınır ve tek nefesli grup bulunur, kapalı tahta tamam sayılır', () => {
+  const size = 9;
+  const g = new Int8Array(81);
+  const put = (c, x, y) => { g[pointOf(size, x, y)] = c; };
+  // Siyah sol, beyaz sağ duvar; 8. satırda (y=8) beyaz duvarda açık kapı yok, siyahta var.
+  for (let y = 0; y < 9; y++) { put(WHITE, 5, y); if (y < 8) put(BLACK, 3, y); }
+  let r = countingIssues(g, size);
+  assert.equal(r.complete, false);
+  assert.ok(r.open.length > 0, 'siyah duvardaki boşluktan iki bölge birleşir');
+  put(BLACK, 3, 8);
+  r = countingIssues(g, size);
+  assert.deepEqual(r.open, Array.from({ length: 9 }, (_, y) => pointOf(size, 4, y)), 'aradaki sütun iki renge değen ortak boşluk (dame)');
+  for (let y = 0; y < 9; y++) put(BLACK, 4, y);
+  r = countingIssues(g, size);
+  assert.equal(r.complete, true, 'sınırlar kapanınca ipucu kalmaz');
+});
+test('sayım ipucu: atarideki grup ve nefesi', () => {
+  const size = 9;
+  const g = new Int8Array(81);
+  const put = (c, x, y) => { g[pointOf(size, x, y)] = c; };
+  put(BLACK, 0, 0); put(WHITE, 1, 0);
+  const r = countingIssues(g, size);
+  const a = r.atari.find(x => x.color === BLACK);
+  assert.ok(a);
+  assert.equal(a.liberty, pointOf(size, 0, 1));
+  const dead = new Set([pointOf(size, 0, 0)]);
+  assert.ok(!countingIssues(g, size, dead).atari.some(x => x.color === BLACK), 'ölü işaretli grup atari sayılmaz');
 });
 test('ölü taş işaretleme sonrası iki taraf aynı sayımı onaylarsa sonuç', () => {
   const m = started();

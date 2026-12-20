@@ -14,12 +14,12 @@
  * gönderir, geri sayım ekranda yapılır.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js?v=2026-12-20.1';
-import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-20.1';
-import { BLACK, WHITE, colorName, xyOf } from '../../core/tournament/rules.js?v=2026-12-20.1';
-import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-20.1';
-import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-20.1';
-import { json, fail } from './http.js?v=2026-12-20.1';
+import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js?v=2026-12-20.2';
+import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-20.2';
+import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-20.2';
+import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-20.2';
+import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-20.2';
+import { json, fail } from './http.js?v=2026-12-20.2';
 
 const REPORT_RETRY_MS = 10000;
 
@@ -109,6 +109,7 @@ export class MatchObject extends DurableObject {
     const m = this.match;
     if (before.phase === 'scheduled' && m.phase === 'playing') systemMessage(this.chat, 'started', now);
     if (before.phase === 'playing' && m.phase === 'counting') systemMessage(this.chat, 'counting', now);
+    if (['counting', 'review'].includes(before.phase) && m.phase === 'playing') systemMessage(this.chat, 'backToPlay', now);
     if (!before.paused && m.paused) systemMessage(this.chat, 'paused', now);
     if (before.paused && !m.paused) systemMessage(this.chat, 'resumed', now);
     if (m.referee.reasons.length > before.referee) systemMessage(this.chat, 'refereeCalled', now);
@@ -194,6 +195,11 @@ export class MatchObject extends DurableObject {
       preview: { black: s.black, white: s.white, winner: colorName(s.winner), margin: s.margin },
       blackArea: s.area.blackArea.map(xy),
       whiteArea: s.area.whiteArea.map(xy),
+      issues: (({ complete, open, atari }) => ({
+        complete,
+        open: open.map(xy),
+        atari: atari.map(a => ({ color: colorName(a.color), stones: a.stones.map(xy), liberty: xy(a.liberty) })),
+      }))(countingIssues(m.board.grid, m.board.size, m.counting.dead)),
     };
   }
 

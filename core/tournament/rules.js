@@ -125,6 +125,50 @@ export function areaScore(grid, size, dead = new Set()) {
   };
 }
 
+/**
+ * Sayım için tahta "bitmiş" mi? İki pastan sonra çocuklara ipucu vermek için:
+ *  - open: iki renge de değen boş bölgelerdeki sınır noktaları. Bölge küçükse
+ *    (≤ 6) hepsi, büyükse sınırın kısa tarafı (açık kapı) gösterilir. Bu
+ *    noktalar alan sayımında kimseye yazılmaz.
+ *  - atari: ölü işaretlenmemiş, tek nefesi kalmış gruplar ve o nefes.
+ * Karar vermez; yalnız oyunculara "oyuna devam edip kapatın" demek içindir.
+ */
+export function countingIssues(grid, size, dead = new Set()) {
+  const nbr = neighbors(size);
+  const b = Int8Array.from(grid);
+  for (const p of dead) b[p] = EMPTY;
+  const seen = new Uint8Array(b.length);
+  const open = new Set();
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] !== EMPTY || seen[i]) continue;
+    const region = [i];
+    seen[i] = 1;
+    const nearB = new Set(), nearW = new Set();
+    for (let k = 0; k < region.length; k++) {
+      const q = region[k];
+      for (const n of nbr[q]) {
+        if (b[n] === BLACK) nearB.add(q);
+        else if (b[n] === WHITE) nearW.add(q);
+        else if (!seen[n]) { seen[n] = 1; region.push(n); }
+      }
+    }
+    if (!nearB.size || !nearW.size) continue;
+    const pick = region.length <= 6 ? region : (nearB.size <= nearW.size ? [...nearB] : [...nearW]);
+    pick.forEach(p => open.add(p));
+  }
+  const atari = [];
+  const done = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] === EMPTY || done[i]) continue;
+    const g = groupOf(b, size, i);
+    g.stones.forEach(s => { done[s] = 1; });
+    if (g.liberties !== 1) continue;
+    const liberty = g.stones.flatMap(s => nbr[s]).find(n => b[n] === EMPTY);
+    atari.push({ color: b[i], stones: g.stones, liberty });
+  }
+  return { complete: open.size === 0 && atari.length === 0, open: [...open].sort((a, c) => a - c), atari };
+}
+
 /** Alan puanı ve komiden sonucu çıkarır. Komi yarımlı olduğu için beraberlik olmaz. */
 export function decideByScore(black, white, komi) {
   const whiteTotal = white + komi;
