@@ -16,13 +16,13 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.7';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.7';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.7';
-import { validateIdentity, parseRoster, sameName } from '../../core/tournament/registration.js?v=2026-12-20.7';
-import { renderBoard, coordName } from './board.js?v=2026-12-20.7';
-import { avatar } from './avatar.js?v=2026-12-20.7';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.7';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.8';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.8';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.8';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-20.8';
+import { renderBoard, coordName } from './board.js?v=2026-12-20.8';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-20.8';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.8';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -271,14 +271,16 @@ function registerStep(n) {
   const pin = h('input', { id: 'tn-pin', class: 'tn-input tn-pin', type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 4, autocomplete: 'new-password' });
   const pin2 = h('input', { id: 'tn-pin2', class: 'tn-input tn-pin', type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 4, autocomplete: 'new-password' });
   const toggle = btn('Göster', () => { const show = pin.type === 'password'; pin.type = pin2.type = show ? 'text' : 'password'; toggle.textContent = show ? 'Gizle' : 'Göster'; toggle.setAttribute('aria-pressed', String(show)); }, 'tn-btn tn-ghost tn-small', { 'aria-pressed': 'false' });
+  const picker = animalPicker(h, ANIMALS, draft.animal, a => { draft.animal = a; saveDraft(); err.textContent = ''; });
   const submit = btn('Kartımı oluştur', async () => {
+    if (!ANIMALS.includes(draft.animal)) return (err.textContent = 'Avatarını seç: bir hayvana dokun.');
     if (!/^\d{4}$/.test(pin.value)) return (err.textContent = 'Dört rakam seç.');
     if (pin.value !== pin2.value) return (err.textContent = 'Şifreler aynı değil. Bir daha deneyelim.');
     if (!info.teacherKey) return (err.textContent = 'Kayıt şu an kapalı. Turnuva öğretmenine danış.');
     submit.disabled = true;
     try {
       const [sealedName, sealedNo] = await Promise.all([seal(draft.name, info.teacherKey), seal(draft.schoolNo, info.teacherKey)]);
-      await api.register({ name: sealedName, nameCheck: draft.name, schoolNoSealed: sealedNo, schoolNo: draft.schoolNo, section: draft.section, pin: pin.value, pinRepeat: pin2.value, availability: draft.avail }, draft.name);
+      await api.register({ name: sealedName, nameCheck: draft.name, schoolNoSealed: sealedNo, schoolNo: draft.schoolNo, section: draft.section, animal: draft.animal, pin: pin.value, pinRepeat: pin2.value, availability: draft.avail }, draft.name);
       try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* */ }
       go('kart');
     } catch (e) {
@@ -288,8 +290,11 @@ function registerStep(n) {
       if (why === 'NAME_MISMATCH') err.append(' ', btn('Adımı düzelt', () => go('kayit-1'), 'tn-link'));
     }
   }, 'tn-btn tn-primary tn-big');
-  screen(...stepHeader(3, 'Şifreni oluştur'),
-    h('label', { for: 'tn-pin', text: 'Dört rakam seç' }), pin,
+  screen(...stepHeader(3, 'Avatarın ve şifren'),
+    h('p', { class: 'tn-label', text: 'Avatarını seç' }),
+    h('p', { class: 'tn-note', text: 'Maçlarda adın yerine hayvanın ve sana verilen renk görünür, örneğin "Mavi Tilki".' }),
+    picker,
+    h('label', { for: 'tn-pin', text: 'Dört rakamlı şifreni seç' }), pin,
     h('label', { for: 'tn-pin2', text: 'Şifreni tekrar yaz' }), pin2,
     h('div', { class: 'tn-row tn-end' }, toggle),
     h('p', { class: 'tn-note', text: 'Kartına bu şifre ve okul numaranla girersin. Unutursan turnuva öğretmenine söyle.' }),
@@ -466,11 +471,27 @@ async function card() {
     }))) : h('p', { class: 'tn-note', text: 'Henüz oyun yok.' }));
   screen(
     h('div', { class: 'tn-cardhead' },
-      h('div', {}, h('h1', { text: myName.read() || me.nickname }), h('p', { class: 'tn-note', text: `${me.section} · turnuva adın: ${me.nickname}` })),
+      h('div', { class: 'tn-row' }, avatar(h, me.nickname, 'lg'),
+        h('div', {}, h('h1', { text: myName.read() || me.nickname }), h('p', { class: 'tn-note', text: `${me.section} · turnuva adın: ${me.nickname}` }),
+          me.avatarEditable ? btn('Avatarımı değiştir', () => changeAvatarView(me), 'tn-link') : null)),
       h('div', { class: 'tn-score' }, h('span', { text: `${me.round.current}/${me.round.total} tur` }), h('b', { text: `${me.points} puan` }))),
     nextBox, availBox, hist,
     btn('Çıkış yap', async () => { await api.logout(); go(''); }, 'tn-btn tn-ghost'),
     h('p', { class: 'tn-note', text: 'Ortak bir cihazdaysan çıkış yapmayı unutma.' }));
+}
+
+function changeAvatarView(me) {
+  let pick = String(me.nickname).split(' ')[1];
+  const err = errorBox();
+  const save = btn('Kaydet', async () => {
+    save.disabled = true;
+    try { await api.changeAvatar(pick); await card(); }
+    catch (e) { showError(err, e); save.disabled = false; }
+  }, 'tn-btn tn-primary');
+  screen(h('h1', { text: 'Avatarını değiştir' }),
+    h('p', { class: 'tn-note', text: 'Yeni hayvanına yeni bir renk verilir. İlk tur başlayınca avatar değişmez.' }),
+    animalPicker(h, ANIMALS, pick, a => { pick = a; }), err,
+    h('div', { class: 'tn-row' }, btn('Vazgeç', () => card(), 'tn-btn tn-ghost'), save));
 }
 
 async function editAvailability(me) {

@@ -13,14 +13,14 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-20.7';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-20.7';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-20.7';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-20.7';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-20.7';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-20.7';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-20.7';
-import { json, fail, readJson } from './http.js?v=2026-12-20.7';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-20.8';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-20.8';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-20.8';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-20.8';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-20.8';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-20.8';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-20.8';
+import { json, fail, readJson } from './http.js?v=2026-12-20.8';
 
 const DAY = 86400000;
 const STUDENT_SESSION_MS = 14 * DAY;
@@ -112,6 +112,7 @@ export class TournamentObject extends DurableObject {
       if (actor.role === 'player') {
         if (p === '/api/me') return json(this.card(actor.playerId, now));
         if (p === '/api/availability' && m === 'POST') return this.saveAvailability(actor.playerId, await readJson(request), now);
+        if (p === '/api/avatar' && m === 'POST') return this.changeAvatar(actor.playerId, await readJson(request), now);
         if (p === '/api/reschedule' && m === 'POST') return this.requestReschedule(actor.playerId, await readJson(request), now);
         if (p === '/api/confirm-time' && m === 'POST') return this.confirmTime(actor.playerId, await readJson(request));
         return fail(p.startsWith('/api/teacher/') ? 403 : 404, p.startsWith('/api/teacher/') ? 'FORBIDDEN' : 'NOT_FOUND');
@@ -263,7 +264,7 @@ export class TournamentObject extends DurableObject {
     // Denetim ve ekleme arasında await yok: eşzamanlı ikinci başvuru burada durur.
     // Ad ve numara öğretmen anahtarıyla şifreli jeton olarak saklanır; düz numara saklanmaz.
     const id = randomHex(8);
-    const nickname = assignNickname(this.reg.nicknames, randomHex(8));
+    const nickname = assignNickname(this.reg.nicknames, randomHex(8), body?.animal);
     const added = registerEntry(this.reg, { name: v.value.name, schoolNo: v.value.schoolNoSealed, lookupKey, section: v.value.section }, { id, nickname, now });
     if (!added.ok) return fail(409, 'ALREADY_REGISTERED', { message: MESSAGES.ALREADY_REGISTERED });
     this.avail[id] = Object.fromEntries(Object.entries(this.cleanAvailability(body.availability)).map(([r, a]) => [r, { ...a, updatedAt: now }]));
@@ -380,7 +381,7 @@ export class TournamentObject extends DurableObject {
     const canEdit = r => !this.t.rounds.some(x => x.no === r && x.status !== 'draft');
     return {
       // Ad sunucuda şifreli; öğrencinin kendi adı yalnız kendi tarayıcısında durur.
-      section: e.section, nickname: e.nickname,
+      section: e.section, nickname: e.nickname, avatarEditable: !this.t.rulesLocked,
       round: { current: rounds.length ? roundNo : 0, total: this.cfg.rules.rounds },
       points: st?.points ?? 0,
       // Saati açılmış her tur listelenir; öğrenci yeni turun saatlerini kartından seçer.
@@ -395,6 +396,15 @@ export class TournamentObject extends DurableObject {
 
   slotLabelOf(round, id) {
     return (this.slots[round] || []).find(s => s.id === id)?.label || id;
+  }
+
+  /** Öğrenci avatar hayvanını ilk tur yayımlanana dek değiştirebilir; renk yeniden atanır. */
+  async changeAvatar(playerId, body, now) {
+    if (this.t.rulesLocked) return fail(409, 'LOCKED', { message: 'Turnuva başladı; avatar artık değiştirilemez.' });
+    const r = changeAnimal(this.reg, playerId, String(body?.animal ?? ''), randomHex(8));
+    if (!r.ok) return fail(400, 'INVALID_ANIMAL', { message: 'Listeden bir hayvan seç.' });
+    await this.saveCore();
+    return json({ ok: true, card: this.card(playerId, now) });
   }
 
   async saveAvailability(playerId, body, now) {

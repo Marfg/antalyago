@@ -90,6 +90,7 @@ export function createClient(base = apiBase()) {
     async logout() { try { await post('/api/logout'); } catch { /* yine de yerelde sil */ } session.clear(); myName.clear(); },
     me: () => get('/api/me'),
     saveAvailability: (round, slots, noneFit) => post('/api/availability', { round, slots, noneFit }),
+    changeAvatar: animal => post('/api/avatar', { animal }),
     requestReschedule: (matchId, note) => post('/api/reschedule', { matchId, note }),
     confirmTime: matchId => post('/api/confirm-time', { matchId }),
 

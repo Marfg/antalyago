@@ -236,6 +236,11 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
   await page.locator('#tn-pin').fill(CAN.pin);
   await page.locator('#tn-pin2').fill('4322');
   await button(page, 'Kartımı oluştur').click();
+  await page.getByText('Avatarını seç: bir hayvana dokun.').waitFor();
+  await page.getByRole('radio', { name: /Tilki/ }).click();
+  assert(await page.locator('.tn-animal[aria-checked="true"]').count() === 1, 'tek hayvan seçili');
+  await shot(page, '2-kayit-avatar');
+  await button(page, 'Kartımı oluştur').click();
   await page.getByText('Şifreler aynı değil').waitFor();
   await page.locator('#tn-pin2').fill(CAN.pin);
   await button(page, 'Kartımı oluştur').click();
@@ -252,6 +257,13 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
   await page.getByRole('heading', { name: 'Can Demr' }).waitFor();
   CAN.listName = CAN.name; CAN.name = 'Can Demr';      // sonraki adımlar öğrencinin yazdığı adı görür
   assert(await page.getByText(`${CAN.section} · turnuva adın:`).count() === 1, 'kartta şube ve takma ad yok');
+  assert(/ Tilki$/.test((await page.locator('.tn-cardhead .tn-note').first().innerText()).split('turnuva adın: ')[1]), 'seçilen hayvan takma adda');
+  await button(page, 'Avatarımı değiştir').click();
+  await page.getByRole('heading', { name: 'Avatarını değiştir' }).waitFor();
+  await page.getByRole('radio', { name: /Penguen/ }).click();
+  await button(page, 'Kaydet').click();
+  await page.getByText(/turnuva adın: \S+ Penguen/).waitFor();
+  await shot(page, '2-kart-avatar');
   assert(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes(CAN.pin), 'şifre tarayıcıda saklanmamalı');
 });
 

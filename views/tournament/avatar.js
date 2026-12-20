@@ -16,8 +16,10 @@ export const COLOR_HEX = {
 
 const EMOJI = {
   Kartal: '🦅', Turna: '🕊️', Tilki: '🦊', Kaplan: '🐯', Yunus: '🐬', Baykuş: '🦉',
-  Ceylan: '🦌', Panda: '🐼', Şahin: '🦅', Kunduz: '🦫', Atmaca: '🦅', Sincap: '🐿️',
-  Leylek: '🪿', Vaşak: '🐱', Ahtapot: '🐙', Martı: '🕊️',
+  Ceylan: '🦌', Panda: '🐼', Kirpi: '🦔', Kunduz: '🦫', Kaplumbağa: '🐢', Sincap: '🐿️',
+  Leylek: '🪿', Vaşak: '🐱', Ahtapot: '🐙', Penguen: '🐧',
+  // eski listeden (yalnız önceden atanmış takma adlar için)
+  Şahin: '🦅', Atmaca: '🦅', Martı: '🕊️',
 };
 
 /** Hayvan adı → assets/turnuva/avatar/ altındaki görsel (gelince doldurulacak). */
@@ -25,8 +27,28 @@ const IMAGES = {};
 
 /** "Lacivert Kunduz" ya da "Lacivert Kunduz 2" → { color, animal }. */
 export function parseNick(nick = '') {
-  const [color, animal] = String(nick).trim().split(/\s+/);
+  const parts = String(nick).trim().split(/\s+/);
+  const [color, animal] = COLOR_HEX[parts[0]] ? parts : [null, parts[0]];
   return { color: COLOR_HEX[color] ? color : null, animal: EMOJI[animal] ? animal : null };
+}
+
+/**
+ * Kayıtta hayvan seçimi: 16 büyük kart, tek seçim (radyo grubu).
+ * Renk sunucuca verilir; burada nötr çerçeve gösterilir.
+ */
+export function animalPicker(h, animals, selected, onPick) {
+  const grid = h('div', { class: 'tn-animals', role: 'radiogroup', 'aria-label': 'Avatarın' });
+  const paint = cur => {
+    grid.replaceChildren(...animals.map(a => {
+      const on = a === cur;
+      const b = h('button', { type: 'button', class: `tn-animal${on ? ' on' : ''}`, role: 'radio', 'aria-checked': String(on), 'data-animal': a },
+        avatar(h, a, 'md'), h('span', { text: a }));
+      b.addEventListener('click', () => { onPick(a); paint(a); });
+      return b;
+    }));
+  };
+  paint(selected);
+  return grid;
 }
 
 /** Avatar öğesi; `h` görünümün öğe kurucusudur. */

@@ -13,7 +13,7 @@ import { maxWeightMatching } from '../core/tournament/matching.js';
 import { pairRound, buildHistory, checkFeasibility, seededRandom } from '../core/tournament/pairing.js';
 import { computeStandings, standingsCsv } from '../core/tournament/standings.js';
 import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, previewCorrection, applyCorrection } from '../core/tournament/rounds.js';
-import { validateRegistration, validateIdentity, createRegistry, registerEntry, assignNickname, rulesSummary, parseRoster, sameName, namesMatch, nameCheckForm, editDistance } from '../core/tournament/registration.js';
+import { validateRegistration, validateIdentity, createRegistry, registerEntry, assignNickname, changeAnimal, ANIMALS, rulesSummary, parseRoster, sameName, namesMatch, nameCheckForm, editDistance } from '../core/tournament/registration.js';
 import { seal, open, isSealed, isPublicJwk, isWrappedKey, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText } from '../core/tournament/seal.js';
 import { createChat, sendChat, chatHistory, muteChat, reportChat, systemMessage, clearChatOnFinish, disableChat } from '../core/tournament/chat.js';
 
@@ -184,6 +184,25 @@ test('takma adlar benzersiz', () => {
   const used = new Set();
   for (let i = 0; i < 300; i++) used.add(assignNickname(used, `s${i}`));
   assert.equal(used.size, 300);
+});
+test('seçilen hayvanla takma ad: renk boştakilerden, 16 dolunca sayı eklenir', () => {
+  assert.equal(ANIMALS.length, 16);
+  assert.equal(new Set(ANIMALS).size, 16);
+  const used = new Set();
+  for (let i = 0; i < 18; i++) used.add(assignNickname(used, `t${i}`, 'Tilki'));
+  assert.equal(used.size, 18);
+  assert.ok([...used].every(n => n.split(' ')[1] === 'Tilki'));
+  assert.equal([...used].filter(n => / 2$/.test(n)).length, 2, '17. ve 18. Tilki sayı alır');
+  assert.ok(ANIMALS.includes(assignNickname(new Set(), 'x', 'Ejderha').split(' ')[1]), 'listede olmayan hayvan: rastgele');
+});
+test('hayvan değişince takma ad yenilenir, eski ad serbest kalır', () => {
+  const reg = createRegistry();
+  registerEntry(reg, { name: 'a', schoolNo: '1', section: '5-A' }, { id: 'p1', nickname: 'Mavi Tilki', now: 0 });
+  assert.ok(changeAnimal(reg, 'p1', 'Penguen', 's').ok);
+  const nick = reg.byId.get('p1').nickname;
+  assert.match(nick, /^\S+ Penguen$/);
+  assert.ok(reg.nicknames.has(nick) && !reg.nicknames.has('Mavi Tilki'));
+  assert.equal(changeAnimal(reg, 'p1', 'Ejderha', 's').ok, false);
 });
 test('kural özeti komi ve bay açıklamasını içerir', () => {
   const s = rulesSummary(config).join(' ');
