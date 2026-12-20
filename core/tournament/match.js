@@ -9,6 +9,8 @@
  *   scheduled ──(iki oyuncu hazır)──▶ playing     (randevusuz masa)
  *   playing ──(iki pas)──▶ counting ──(iki taraf aynı sayımı onaylar)──▶ finished
  *   counting ──(itiraz)──▶ review ──(hakem kararı)──▶ finished
+ *   counting ──(oyuncu "oyuna devam")──▶ playing
+ *   counting | review ──(öğretmen "oyuna devam ettir")──▶ playing
  *   playing ──(terk / süre)──▶ finished
  *
  * Randevulu masada saat randevu saatinde kendiliğinden başlar: gelmeyen
@@ -18,9 +20,9 @@
  * `resolve` verir.
  */
 import { BLACK, WHITE, opponent, colorName, createBoard, tryMove, commitMove, commitPass,
-  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-20.1';
+  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-20.2';
 import { createClock, startClock, chargeTurn, isFlagged, stopClock, pauseClock, resumeClock,
-  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-20.1';
+  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-20.2';
 
 export const PHASES = Object.freeze(['scheduled', 'playing', 'counting', 'review', 'finished']);
 export const RESULT_REASONS = Object.freeze(['score', 'resign', 'timeout', 'forfeit', 'referee']);
@@ -89,6 +91,22 @@ function settleFlag(match, now) {
   }
   finish(match, now, { winner: opponent(loser), reason: 'timeout' });
   return true;
+}
+
+/**
+ * Sayımdan oyuna dönüş: işaretler ve onaylar silinir, pas sayacı sıfırlanır.
+ * Sıra son pas verenin rakibindedir (pas zaten sırayı çevirdi); saat onun
+ * için yeniden işler. Hakem çağrısı varsa kapanır.
+ */
+function backToPlay(match, now, why, note) {
+  match.phase = 'playing';
+  match.counting = null;
+  match.passes = 0;
+  match.paused = false;
+  match.referee.requested = false;
+  match.resumes = [...(match.resumes || []), { at: now, why, note: note || null, move: match.moves.length }];
+  startClock(match.clock, match.toPlay, now);
+  bump(match);
 }
 
 function requestReferee(match, reason) {
@@ -190,6 +208,13 @@ const handlers = {
     return ok({ finished: false });
   },
 
+  /** Oyunculardan biri sayımı kabul etmezse oyun kaldığı yerden sürer (Çin kuralı). */
+  resumePlay(match, { color }, now) {
+    if (match.phase !== 'counting') return no('NOT_COUNTING');
+    backToPlay(match, now, `RESUMED_${colorName(color).toUpperCase()}`);
+    return ok();
+  },
+
   disputeScore(match, { color }) {
     if (match.phase !== 'counting') return no('NOT_COUNTING');
     match.phase = 'review';
@@ -234,6 +259,12 @@ const handlers = {
     bump(match);
     return ok();
   },
+  /** Öğretmen sayımdaki ya da hakem incelemesindeki masayı oyuna döndürür. */
+  resumeGame(match, { note }, now) {
+    if (!['counting', 'review'].includes(match.phase)) return no('NOT_COUNTING');
+    backToPlay(match, now, 'RESUMED_TEACHER', note);
+    return ok();
+  },
   resolve(match, { winner, reason, note, deadPoints }, now) {
     if (match.phase === 'finished') return no('FINISHED');
     if (!['referee', 'forfeit', 'score'].includes(reason)) return no('INVALID_REASON');
@@ -251,8 +282,8 @@ const handlers = {
   },
 };
 
-const PLAYER_COMMANDS = new Set(['ready', 'play', 'pass', 'resign', 'markDead', 'confirmScore', 'disputeScore', 'callReferee']);
-const TEACHER_COMMANDS = new Set(['pause', 'resume', 'adjustTime', 'resolve']);
+const PLAYER_COMMANDS = new Set(['ready', 'play', 'pass', 'resign', 'markDead', 'confirmScore', 'resumePlay', 'disputeScore', 'callReferee']);
+const TEACHER_COMMANDS = new Set(['pause', 'resume', 'adjustTime', 'resolve', 'resumeGame']);
 const SYSTEM_COMMANDS = new Set(['timeout']);
 
 /**

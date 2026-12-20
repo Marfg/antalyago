@@ -333,11 +333,50 @@ await test('öğretmenin maç ekranında gerçek ad ve şube görünür', async 
   assert(await page.locator('.tn-chat:not([hidden])').count() === 0, 'öğretmen sohbet panelini görmemeli');
 });
 
-await test('iki pas → sayım; iki taraf onaylayınca sonuç karta ve öğretmene düşer', async () => {
+const dialogYes = (page, name) => page.locator('dialog.tn-dialog').getByRole('button', { name, exact: true });
+const passBoth = async () => {
   await button(black, 'Pas').click();
+  await dialogYes(black, 'Pas ver').click();
   await white.getByText('Son hamle: Siyah pas').waitFor();
   await button(white, 'Pas').click();
+  await white.getByText(/Rakibin pas verdi/).waitFor();
+  await dialogYes(white, 'Pas ver').click();
   for (const p of [black, white]) await p.getByText(/Sayım: ölü taşlara dokunarak/).waitFor();
+};
+
+await test('oyuncu kartları avatarlı, sohbet tahtanın altında', async () => {
+  for (const p of [black, white]) {
+    assert(await p.locator('.tn-arena .tn-pcard .tn-avatar').count() === 2, 'iki oyuncu kartında avatar');
+    const board = await p.locator('.tn-boardhost').boundingBox();
+    const chat = await p.locator('.tn-chat').boundingBox();
+    assert(chat.y > board.y + board.height - 1, 'sohbet tahtanın altında olmalı');
+  }
+  await shot(black, 'mac-oyuncu-kartlari');
+  const phone = black.viewportSize();
+  await black.setViewportSize({ width: 1280, height: 900 });
+  const [l, bd, r] = await Promise.all(['.tn-pcard-black', '.tn-boardhost', '.tn-pcard-white'].map(q => black.locator(q).boundingBox()));
+  assert(l.x + l.width <= bd.x && bd.x + bd.width <= r.x, 'masaüstünde kartlar tahtanın iki yanında');
+  await shot(black, 'mac-masaustu');
+  await black.setViewportSize(phone);
+});
+
+await test('iki pas → sayım; ipucu kutusu; "oyuna devam et" oyunu geri açar', async () => {
+  await passBoth();
+  await shot(black, 'sayim-ipucu');
+  if (await black.locator('.tn-hints').count()) await black.getByText('Alanlar sayım için henüz tamamlanmadı.').waitFor();
+  await button(black, 'Oyuna devam et').click();
+  await dialogYes(black, 'Oyuna devam et').click();
+  for (const p of [black, white]) await p.getByText(/Sayım kabul edilmedi/).first().waitFor();
+  await black.getByText(/Sıra sende/).waitFor();   // beyaz son pas verdi, sıra siyahta
+  await button(black, 'Pas').click();
+  await dialogYes(black, 'Pas ver').click();
+  await white.getByText('Son hamle: Siyah pas').waitFor();
+  await button(white, 'Pas').click();
+  await dialogYes(white, 'Pas ver').click();
+  for (const p of [black, white]) await p.getByText(/Sayım: ölü taşlara dokunarak/).waitFor();
+});
+
+await test('iki taraf onaylayınca sonuç karta ve öğretmene düşer', async () => {
   await button(black, 'Sayımı onayla').click();
   await white.getByText('Onay: Siyah ✓ · Beyaz —').waitFor();
   await button(white, 'Sayımı onayla').click();

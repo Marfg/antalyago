@@ -16,12 +16,13 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.1';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.1';
-import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.1';
-import { validateIdentity } from '../../core/tournament/registration.js?v=2026-12-20.1';
-import { renderBoard, coordName } from './board.js?v=2026-12-20.1';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.1';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.2';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.2';
+import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.2';
+import { validateIdentity } from '../../core/tournament/registration.js?v=2026-12-20.2';
+import { renderBoard, coordName } from './board.js?v=2026-12-20.2';
+import { avatar } from './avatar.js?v=2026-12-20.2';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.2';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -80,7 +81,25 @@ const withReveal = input => {
   return h('div', { class: 'tn-pwrow' }, input, toggle);
 };
 const errorBox = () => h('p', { class: 'tn-error', role: 'alert', 'aria-live': 'assertive' });
-const showError = (box, e) => { box.textContent = e instanceof ApiError ? (e.data?.messages?.join(' ') || e.message) : 'Bir şeyler ters gitti. Bir daha deneyelim.'; };
+/** Sunucunun hamle ret kodları, çocuğun anlayacağı dille. */
+const reasonText = {
+  SUICIDE: 'Buraya oynayamazsın: taşının hiç nefesi kalmaz.',
+  KO: 'Ko kuralı: bu taşı hemen geri alamazsın. Önce başka bir yere oyna.',
+  OCCUPIED: 'Bu noktada zaten bir taş var.',
+  NOT_YOUR_TURN: 'Sıra rakibinde. Onun hamlesini bekle.',
+  NOT_PLAYING: 'Şu an hamle yapılamaz.',
+  PAUSED: 'Öğretmen maçı duraklattı.',
+  STALE_VERSION: 'Tahta yenilendi, hamleni bir daha dene.',
+  STALE_COUNT: 'Sayım değişti. Tahtaya bakıp yeniden onayla.',
+  TIMEOUT: 'Süren bitti.',
+  NOT_COUNTING: 'Sayım şu an açık değil.',
+  NO_STONE: 'Ölü işaretlemek için bir taşa dokun.',
+};
+const showError = (box, e) => {
+  box.textContent = e instanceof ApiError
+    ? (e.data?.messages?.join(' ') || e.data?.message || reasonText[e.data?.reason] || e.message)
+    : 'Bir şeyler ters gitti. Bir daha deneyelim.';
+};
 const fmtClock = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const colorTr = c => (c === 'black' ? 'Siyah' : 'Beyaz');
 const turnTr = c => (c === 'black' ? "Sıra Siyah'ta." : "Sıra Beyaz'da.");
@@ -378,17 +397,21 @@ async function match(matchId) {
   const title = h('h1', { class: 'tn-matchtitle' });
   const turn = h('p', { class: 'tn-turn', 'aria-live': 'polite' });
   const clocks = { black: h('span', { class: 'tn-clock' }), white: h('span', { class: 'tn-clock' }) };
-  const names = { black: h('span'), white: h('span') };
+  const names = { black: h('span', { class: 'tn-pname' }), white: h('span', { class: 'tn-pname' }) };
+  const avatars = { black: h('span', { class: 'tn-avatarslot' }), white: h('span', { class: 'tn-avatarslot' }) };
+  const cards = {};
+  for (const c of ['black', 'white']) {
+    cards[c] = h('div', { class: `tn-pcard tn-pcard-${c}` }, avatars[c], names[c],
+      h('span', { class: 'tn-pcolor' }, h('span', { class: `tn-dot tn-dot-${c === 'black' ? 'b' : 'w'}`, 'aria-hidden': 'true' }), c === 'black' ? 'Siyah' : 'Beyaz'),
+      clocks[c]);
+  }
   const boardHost = h('div', { class: 'tn-boardhost' });
   const actions = h('div', { class: 'tn-actions' });
   const chat = h('aside', { class: 'tn-chat', 'aria-label': 'Sohbet' });
-  const layout = h('div', { class: 'tn-matchgrid' },
-    h('div', { class: 'tn-matchmain' }, title,
-      h('div', { class: 'tn-players' },
-        h('div', { class: 'tn-player' }, h('span', { class: 'tn-dot tn-dot-b', role: 'img', 'aria-label': 'Siyah' }), names.black, clocks.black),
-        h('div', { class: 'tn-player' }, h('span', { class: 'tn-dot tn-dot-w', role: 'img', 'aria-label': 'Beyaz' }), names.white, clocks.white)),
-      turn, boardHost, actions, err, status),
-    chat);
+  // Oyuncular tahtanın iki yanında (telefonda üstünde), sohbet tahtanın altında.
+  const layout = h('div', { class: 'tn-matchgrid' }, title, turn,
+    h('div', { class: 'tn-arena' }, cards.black, boardHost, cards.white),
+    actions, err, status, chat);
   fill(root, h('div', { class: 'tn-screen tn-wide' }, layout));
 
   const isTeacher = session.read()?.role === 'teacher';
@@ -408,6 +431,13 @@ async function match(matchId) {
     const teacherName = (name, section, nick) => [name, section].filter(Boolean).join(' · ') + (nick && nick !== name ? ` (${nick})` : '');
     names.black.textContent = v.black ? teacherName(v.black, v.blackSection, v.blackNick) : (me === 'black' ? `${v.me} (sen)` : v.opponent || 'Siyah');
     names.white.textContent = v.white ? teacherName(v.white, v.whiteSection, v.whiteNick) : (me === 'white' ? `${v.me} (sen)` : v.opponent || 'Beyaz');
+    const nickOf = c => (v.blackNick || v.whiteNick ? (c === 'black' ? v.blackNick : v.whiteNick) : (me === c ? v.me : v.opponent));
+    for (const c of ['black', 'white']) {
+      const nick = nickOf(c) || '';
+      if (avatars[c].dataset.nick !== nick) { avatars[c].dataset.nick = nick; avatars[c].replaceChildren(avatar(h, nick, 'lg')); }
+      cards[c].classList.toggle('tn-active', v.phase === 'playing' && !v.paused && v.toPlay === c);
+      cards[c].classList.toggle('tn-me', me === c);
+    }
     const myTurn = v.phase === 'playing' && !v.paused && v.toPlay === me;
     turn.textContent = v.phase === 'scheduled' ? `Başlangıç: ${v.slotLabel || timeKey(v.scheduledAt)}`
       : v.phase === 'playing' ? (v.paused ? 'Öğretmen maçı duraklattı.' : myTurn ? `Sıra sende (${colorTr(me)}).` : turnTr(v.toPlay))
@@ -418,6 +448,7 @@ async function match(matchId) {
     renderBoard(boardHost, {
       grid: v.grid, size: v.size, lastMove: v.lastMove,
       dead: counting?.dead, blackArea: counting?.blackArea, whiteArea: counting?.whiteArea,
+      hints: counting?.issues && !counting.issues.complete ? [...counting.issues.open, ...counting.issues.atari.map(a => a.liberty)] : null,
       hoverColor: myTurn ? me : null,
       onTap: myTurn ? (x, y) => cmd('play', { x, y }) : v.phase === 'counting' && me ? (x, y) => cmd('markDead', { x, y }) : null,
       label: `Go tahtası, 9 × 9, ${v.moves.length} hamle${v.lastMove && !v.lastMove.pass ? `, son hamle ${colorTr(v.lastMove.color)} ${coordName(v.lastMove.x, v.lastMove.y)}` : ''}`,
@@ -435,14 +466,27 @@ async function match(matchId) {
         : 'Saat ikiniz de hazır olunca başlar. Rakibin 10 dakika içinde gelmezse öğretmenine haber verilir.' }));
     } else if (v.phase === 'playing') {
       items.push(h('div', { class: 'tn-row' },
-        btn('Pas', () => cmd('pass'), 'tn-btn', { disabled: !myTurn }),
+        btn('Pas', async () => {
+          const theyPassed = v.lastMove?.pass && v.lastMove.color !== me;
+          if (await confirmDialog(theyPassed ? 'Rakibin pas verdi. Sen de pas verirsen oyun biter ve sayım başlar. Emin misin?' : 'Pas vermek istediğine emin misin? Sıra rakibine geçer.', 'Pas ver')) cmd('pass');
+        }, 'tn-btn', { disabled: !myTurn }),
         btn('Terk et', async () => { if (await confirmDialog('Oyunu terk etmek istediğine emin misin? Bu oyunu kaybedersin.', 'Terk et')) cmd('resign'); }, 'tn-btn tn-ghost'),
         btn(v.refereeRequested ? 'Hakem çağrıldı' : 'Hakem çağır', () => cmd('callReferee'), 'tn-btn tn-ghost', { disabled: v.refereeRequested })));
     } else if (v.phase === 'counting' && counting) {
-      items.push(h('p', { class: 'tn-big-text', text: `Siyah ${num(counting.preview.black)} · Beyaz ${num(counting.preview.white)} (${num(info.rules.komi)} komi dahil)` }),
+      const issues = counting.issues;
+      const open = !!issues && !issues.complete;
+      const pts = list => list.map(p => coordName(p.x, p.y)).join(', ');
+      items.push(
+        open ? h('section', { class: 'tn-card tn-warn tn-hints', role: 'status' },
+          h('b', { text: 'Alanlar sayım için henüz tamamlanmadı.' }),
+          issues.open.length ? h('p', { text: `Turuncu noktalarda sınır açık (${pts(issues.open)}). Bu noktalar iki renge de değiyor; böyle sayılırsa oradaki boşluklar kimsenin alanına yazılmaz.` }) : null,
+          ...issues.atari.map(a => h('p', { text: `${colorTr(a.color)} ${pts(a.stones)} taş${a.stones.length > 1 ? 'larının' : 'ının'} tek nefesi kaldı (${coordName(a.liberty.x, a.liberty.y)}). Ölüyse dokunup işaretle, değilse oyuna devam edin.` })),
+          h('p', { class: 'tn-note', text: '"Oyuna devam et" ile oyuna dönüp sınırları kapatabilirsiniz. Sıra son pas verenin rakibinde olur.' })) : null,
+        h('p', { class: 'tn-big-text', text: `Siyah ${num(counting.preview.black)} · Beyaz ${num(counting.preview.white)} (${num(info.rules.komi)} komi dahil)` }),
         h('p', { class: 'tn-note', text: `Onay: Siyah ${counting.confirmed.black ? '✓' : '—'} · Beyaz ${counting.confirmed.white ? '✓' : '—'}` }),
         h('div', { class: 'tn-row' },
-          btn(counting.confirmed[me] ? 'Onayladın ✓' : 'Sayımı onayla', () => cmd('confirmScore', { deadVersion: counting.deadVersion }), 'tn-btn tn-primary', { disabled: counting.confirmed[me] }),
+          btn('Oyuna devam et', async () => { if (await confirmDialog('Sayım iptal edilip oyun kaldığı yerden sürsün mü? İşaretler ve onaylar silinir.', 'Oyuna devam et')) cmd('resumePlay'); }, `tn-btn${open ? ' tn-primary' : ''}`),
+          btn(counting.confirmed[me] ? 'Onayladın ✓' : 'Sayımı onayla', () => cmd('confirmScore', { deadVersion: counting.deadVersion }), `tn-btn${open ? '' : ' tn-primary'}`, { disabled: counting.confirmed[me] }),
           btn('Anlaşamadık, hakem', () => cmd('disputeScore'), 'tn-btn tn-ghost')));
     } else if (v.phase === 'finished') {
       items.push(btn('Kartıma dön', () => go('kart'), 'tn-btn tn-primary tn-big'));
@@ -784,6 +828,9 @@ function teacherMatchActions(v, cmd, matchId, rs) {
     v.referee?.requested ? h('p', { class: 'tn-error', text: `Yardım istendi: ${v.referee.reasons.map(helpTr).join(', ')}` }) : null,
     v.noShow ? h('p', { class: 'tn-error', text: `Gelmeyen: ${v.noShow.missing.map(colorTr).join(', ')}` }) : null,
     v.phase === 'playing' ? btn(v.paused ? 'Devam ettir' : 'Teknik nedenle duraklat', () => cmd(v.paused ? 'resume' : 'pause'), 'tn-btn') : null,
+    v.phase === 'counting' || v.phase === 'review' ? btn('Oyuna devam ettir', async () => {
+      if (await confirmDialog('Sayım iptal edilip oyuncular kaldıkları yerden oynamaya devam etsin mi?', 'Oyuna devam ettir')) cmd('resumeGame', { note: 'öğretmen oyuna döndürdü' });
+    }, 'tn-btn') : null,
     v.phase !== 'finished' ? h('section', { class: 'tn-card' }, h('h2', { text: 'Karar ver' }), winner, reason, note,
       btn('Kararı kaydet', () => cmd('resolve', { winner: Number(winner.value), reason: reason.value, note: note.value.trim(), deadPoints: v.counting?.dead }), 'tn-btn tn-danger')) : null,
     v.phase !== 'finished' && !v.chatDisabled ? btn('Bu masanın sohbetini kapat', () => api.disableChat(matchId), 'tn-btn tn-ghost tn-small') : null,
