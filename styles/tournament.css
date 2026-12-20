@@ -179,7 +179,7 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tn-phrases .tn-chip { min-height: 44px; font-size: .95rem; }
 
 /* Öğretmen */
-.tn-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.tn-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); }
 .tn-tabs a { padding: 12px 14px; white-space: nowrap; color: var(--text-secondary); text-decoration: none; border-bottom: 3px solid transparent; font-weight: 600; }
 .tn-tabs a.on { color: var(--primary); border-color: var(--primary); }
 .tn-counts { margin: 0; font-weight: 600; }
@@ -256,3 +256,7 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tn-rules-more { margin-top: 10px; }
 .tn-rules-more b { display: block; margin-top: 10px; }
 .tn-rules-more p { margin: 2px 0 0; }
+
+/* Öğrenci listesi */
+.tn-roster { min-height: 160px; font-family: ui-monospace, Consolas, monospace; font-size: .92rem; white-space: pre; resize: vertical; }
+.tn-mismatch { display: block; color: var(--danger); font-size: .82rem; font-weight: 700; }

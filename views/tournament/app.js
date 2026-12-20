@@ -16,13 +16,13 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.4';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.4';
-import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.4';
-import { validateIdentity } from '../../core/tournament/registration.js?v=2026-12-20.4';
-import { renderBoard, coordName } from './board.js?v=2026-12-20.4';
-import { avatar } from './avatar.js?v=2026-12-20.4';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.4';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.5';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.5';
+import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.5';
+import { validateIdentity, parseRoster, sameName } from '../../core/tournament/registration.js?v=2026-12-20.5';
+import { renderBoard, coordName } from './board.js?v=2026-12-20.5';
+import { avatar } from './avatar.js?v=2026-12-20.5';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.5';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -281,7 +281,10 @@ function registerStep(n) {
       await api.register({ name: sealedName, schoolNoSealed: sealedNo, schoolNo: draft.schoolNo, section: draft.section, pin: pin.value, pinRepeat: pin2.value, availability: draft.avail }, draft.name);
       try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* */ }
       go('kart');
-    } catch (e) { showError(err, e); submit.disabled = false; }
+    } catch (e) {
+      showError(err, e); submit.disabled = false;
+      if (e.data?.reason === 'NOT_ON_LIST' || e.data?.error === 'NOT_ON_LIST') err.append(' ', btn('Numaramı düzelt', () => go('kayit-1'), 'tn-link'));
+    }
   }, 'tn-btn tn-primary tn-big');
   screen(...stepHeader(3, 'Şifreni oluştur'),
     h('label', { for: 'tn-pin', text: 'Dört rakam seç' }), pin,
@@ -798,13 +801,14 @@ async function teacher(tab) {
   if (session.read()?.role !== 'teacher') return teacherLogin();
   try { if (!(await ensureTeacherKey())) return teacherKeyScreen(); }
   catch (e) { if (e.status === 401) return teacherLogin(); throw e; }
-  const tabs = [['kayitlar', 'Kayıtlar'], ['tur', 'Tur yönetimi'], ['canli', 'Canlı masalar'], ['sonuclar', 'Sonuçlar']];
+  const tabs = [['liste', 'Öğrenci listesi'], ['kayitlar', 'Kayıtlar'], ['tur', 'Tur yönetimi'], ['canli', 'Canlı masalar'], ['sonuclar', 'Sonuçlar']];
   const body = h('div', { class: 'tn-stack' });
   screen(h('div', { class: 'tn-row tn-between' }, h('h1', { text: 'Öğretmen' }), btn('Çıkış', teacherLogout, 'tn-btn tn-ghost tn-small')),
     h('nav', { class: 'tn-tabs', 'aria-label': 'Öğretmen bölümleri' }, tabs.map(([id, label]) => h('a', { href: `#ogretmen/${id}`, class: id === tab ? 'on' : '', 'aria-current': id === tab ? 'page' : null, text: label }))),
     body);
   try {
-    if (tab === 'kayitlar') await teacherEntries(body);
+    if (tab === 'liste') await teacherRoster(body);
+    else if (tab === 'kayitlar') await teacherEntries(body);
     else if (tab === 'tur') await teacherRound(body);
     else if (tab === 'canli') await teacherLive(body);
     else await teacherResults(body);
@@ -814,22 +818,102 @@ async function teacher(tab) {
   }
 }
 
+/* Öğrenci listesi: yalnız listedeki okul numaraları kayıt olabilir. Liste bu
+   tarayıcıda öğretmen anahtarıyla şifrelenir; sunucu adı ve numarayı açamaz. */
+const rosterReason = { NO_NUMBER: 'okul numarası yok', MANY_NUMBERS: 'birden fazla numara', NO_NAME: 'ad ve soyad eksik', DUPLICATE: 'numara tekrar ediyor' };
+
+async function readListFile(file) {
+  const buf = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch { return new TextDecoder('windows-1254').decode(buf); } // Türkçe Excel CSV'si
+}
+
+async function teacherRoster(body, show = 'all') {
+  const d = await T.allowlist();
+  const reg = d.entries.filter(e => e.registered).length;
+  const list = d.entries.filter(e => show === 'all' || (show === 'missing' ? !e.registered : e.registered))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'tr'));
+  const text = h('textarea', { id: 'tn-roster', class: 'tn-input tn-roster', rows: 8, spellcheck: 'false',
+    placeholder: 'Her satıra bir öğrenci. Excel\'den yapıştırabilirsiniz:\nAyşe Kaya\t1234\nMert Yılmaz\t1235' });
+  const file = h('input', { id: 'tn-rosterfile', type: 'file', accept: '.csv,.txt,text/csv,text/plain', class: 'tn-input' });
+  file.addEventListener('change', async () => { if (file.files[0]) { text.value = await readListFile(file.files[0]); preview(); } });
+  let mode = d.total ? 'add' : 'replace';
+  const modeBox = h('div', { class: 'tn-chips' });
+  const paintMode = () => fill(modeBox,
+    btn('Listeye ekle', () => { mode = 'add'; paintMode(); }, `tn-chip${mode === 'add' ? ' on' : ''}`, { 'aria-pressed': String(mode === 'add'), disabled: !d.total }),
+    btn('Listeyi baştan yükle', () => { mode = 'replace'; paintMode(); }, `tn-chip${mode === 'replace' ? ' on' : ''}`, { 'aria-pressed': String(mode === 'replace') }));
+  paintMode();
+  const out = h('div', { class: 'tn-stack' });
+  const err = errorBox();
+  let parsed = null;
+  const preview = () => {
+    parsed = parseRoster(text.value);
+    const { rows, errors } = parsed;
+    fill(out,
+      h('p', { class: rows.length ? 'tn-ok' : 'tn-note', role: 'status', text: rows.length ? `${rows.length} öğrenci okundu.` : 'Okunacak satır yok.' }),
+      errors.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: `${errors.length} satır alınmayacak` }),
+        h('ul', {}, errors.slice(0, 30).map(e => h('li', { text: `${e.line}. satır: ${rosterReason[e.reason]}${e.first ? ` (${e.first}. satırla aynı)` : ''} — "${e.text}"` })))) : null,
+      rows.length ? h('div', { class: 'tn-scroll' }, h('table', { class: 'tn-table' },
+        h('thead', {}, h('tr', {}, ['Satır', 'Ad soyad', 'Okul no'].map(t => h('th', { text: t })))),
+        h('tbody', {}, rows.slice(0, 12).map(r => h('tr', {}, h('td', { text: String(r.line) }), h('td', { text: r.name }), h('td', { text: r.schoolNo })))))) : null,
+      rows.length > 12 ? h('p', { class: 'tn-note', text: `… ve ${rows.length - 12} öğrenci daha.` }) : null);
+  };
+  text.addEventListener('input', () => { parsed = null; });
+  const save = btn('Listeyi kaydet', async () => {
+    if (!parsed) preview();
+    if (!parsed.rows.length) return (err.textContent = 'Önce listeyi yapıştırın ya da dosya seçin.');
+    if (mode === 'replace' && d.total && !(await confirmDialog(`Liste baştan yüklensin mi? Eski listedeki, henüz kaydolmamış ${d.total - reg} öğrenci kayıt olamaz hâle gelir. Kaydolmuş öğrenciler etkilenmez.`, 'Baştan yükle'))) return;
+    save.disabled = true; err.textContent = '';
+    try {
+      const pub = (await api.info()).teacherKey || (await T.key()).publicKey;
+      const entries = [];
+      for (const r of parsed.rows) entries.push({ schoolNo: r.schoolNo, schoolNoSealed: await seal(r.schoolNo, pub), name: await seal(r.name, pub) });
+      const res = await api.teacher.saveAllowlist(entries, mode);
+      info = await api.info();
+      await teacherRoster(body);
+      body.prepend(h('p', { class: 'tn-ok', role: 'status', text: `Liste kaydedildi: toplam ${res.total} öğrenci.${info.registrationOpen ? ' Kayıt açık.' : ''}` }));
+    } catch (e) { showError(err, e); save.disabled = false; }
+  }, 'tn-btn tn-primary');
+  fill(body,
+    h('section', { class: `tn-card${d.total ? '' : ' tn-warn'}` },
+      h('h2', { text: 'Öğrenci listesi' }),
+      h('p', { class: 'tn-big-text', text: d.total ? `Listede ${d.total} öğrenci · ${reg} tanesi kayıt oldu` : 'Henüz liste yok. Liste yüklenmeden kayıt açılmaz.' }),
+      h('p', { class: 'tn-note', text: 'Yalnız bu listedeki okul numaraları kayıt olabilir. Adlar ve numaralar bu tarayıcıda şifrelenir; sunucu açamaz.' })),
+    h('section', { class: 'tn-card' },
+      h('h2', { text: d.total ? 'Liste ekle ya da güncelle' : 'Listeyi yükle' }),
+      h('label', { for: 'tn-roster', text: 'Excel\'den yapıştırın: ad, soyad ve okul numarası sütunları' }), text,
+      h('label', { for: 'tn-rosterfile', text: 'ya da CSV / metin dosyası seçin' }), file,
+      d.total ? modeBox : null,
+      h('div', { class: 'tn-row' }, btn('Önizle', preview, 'tn-btn'), save), err, out),
+    d.total ? h('section', { class: 'tn-card' },
+      h('h2', { text: 'Listedekiler' }),
+      h('div', { class: 'tn-chips' },
+        [['all', `Tümü (${d.total})`], ['missing', `Kaydolmayan (${d.total - reg})`], ['done', `Kaydolan (${reg})`]].map(([k, l]) =>
+          btn(l, () => teacherRoster(body, k), `tn-chip${show === k ? ' on' : ''}`, { 'aria-pressed': String(show === k) }))),
+      h('div', { class: 'tn-scroll' }, h('table', { class: 'tn-table' },
+        h('thead', {}, h('tr', {}, ['Ad soyad', 'Okul no', 'Kayıt'].map(t => h('th', { text: t })))),
+        h('tbody', {}, list.map(e => h('tr', {}, h('td', { text: e.name }), h('td', { text: e.schoolNo }), h('td', { text: e.registered ? '✓ kayıtlı' : '—' }))))))) : null);
+}
+
 async function teacherEntries(body, filter = '') {
   const d = await T.entries();
   const rows = d.entries.filter(e => !filter || e.section === filter);
   const slotRoundsOpen = Object.keys(d.slots || {}).map(Number).filter(r => (d.slots[r] || []).length);
   const noSlot = d.entries.filter(e => e.active && slotRoundsOpen.some(r => !e.availability[r]?.count));
+  const mismatch = d.entries.filter(e => e.listName && !sameName(e.listName, e.name));
   fill(body, 
     h('div', { class: 'tn-row tn-between' },
       h('p', { text: `${d.entries.filter(e => e.active).length} aktif kayıt` }),
       btn(d.registrationOpen ? 'Kaydı kapat' : 'Kaydı aç', async () => { await T.setRegistration(!d.registrationOpen); teacherEntries(body, filter); }, 'tn-btn tn-small', { disabled: d.rulesLocked })),
     h('div', { class: 'tn-chips' }, ['', ...d.sections].map(s => btn(s || 'Tümü', () => teacherEntries(body, s), `tn-chip${filter === s ? ' on' : ''}`, { 'aria-pressed': String(filter === s) }))),
+    d.allowTotal ? null : h('section', { class: 'tn-card tn-warn' }, h('b', { text: 'Öğrenci listesi yüklenmedi; kayıt kapalı.' }), h('p', {}, h('a', { href: '#ogretmen/liste', text: 'Öğrenci listesini yükle →' }))),
+    mismatch.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: `Listedeki adla uyuşmayan kayıt: ${mismatch.length}` }), h('p', { class: 'tn-note', text: 'Numara listede var ama yazılan ad farklı. Öğrenciyle konuşup doğrulayın.' })) : null,
     noSlot.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: `Uygun saat bildirmeyen ya da "Hiçbiri uymuyor" diyen: ${noSlot.length}` }), h('p', { text: noSlot.map(e => `${e.name} (${e.section})`).join(', ') })) : null,
     h('p', { class: 'tn-note', text: 'İlk eşleştirmeden önce kayıtları sınıf listesiyle karşılaştırıp "Doğrulandı" işaretleyin.' }),
     h('div', { class: 'tn-scroll' }, h('table', { class: 'tn-table' },
-      h('thead', {}, h('tr', {}, ['Ad soyad', 'No', 'Şube', 'Takma ad', 'Saat (1/2)', 'Doğrulandı', ''].map(t => h('th', { text: t })))),
+      h('thead', {}, h('tr', {}, ['Ad soyad', 'No', 'Şube', 'Takma ad', 'Saatler', 'Doğrulandı', ''].map(t => h('th', { text: t })))),
       h('tbody', {}, rows.map(e => h('tr', { class: e.active ? '' : 'tn-off' },
-        h('td', { text: e.name }), h('td', { text: e.schoolNo }), h('td', { text: e.section }), h('td', { text: e.nickname }),
+        h('td', {}, e.name, e.listName && !sameName(e.listName, e.name) ? h('span', { class: 'tn-mismatch', text: ` ⚠ listede: ${e.listName}` }) : null), h('td', { text: e.schoolNo }), h('td', { text: e.section }), h('td', { text: e.nickname }),
         h('td', { text: slotRoundsOpen.map(r => `${r}: ${e.availability[r]?.noneFit ? 'yok' : String(e.availability[r]?.count ?? 0)}`).join(' · ') || '—' }),
         h('td', {}, h('input', { type: 'checkbox', checked: e.verified, 'aria-label': `${e.name} doğrulandı`, onchange: ev => T.verify(e.id, ev.target.checked) })),
         h('td', {}, btn(e.resetPending ? 'Sıfırlama açık' : 'Şifre sıfırla', async () => {

@@ -13,7 +13,7 @@ import { maxWeightMatching } from '../core/tournament/matching.js';
 import { pairRound, buildHistory, checkFeasibility, seededRandom } from '../core/tournament/pairing.js';
 import { computeStandings, standingsCsv } from '../core/tournament/standings.js';
 import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, previewCorrection, applyCorrection } from '../core/tournament/rounds.js';
-import { validateRegistration, validateIdentity, createRegistry, registerEntry, assignNickname, rulesSummary } from '../core/tournament/registration.js';
+import { validateRegistration, validateIdentity, createRegistry, registerEntry, assignNickname, rulesSummary, parseRoster, sameName } from '../core/tournament/registration.js';
 import { seal, open, isSealed, isPublicJwk, isWrappedKey, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText } from '../core/tournament/seal.js';
 import { createChat, sendChat, chatHistory, muteChat, reportChat, systemMessage, clearChatOnFinish, disableChat } from '../core/tournament/chat.js';
 
@@ -156,6 +156,17 @@ test('öğretmen yanıtındaki ve CSV metnindeki jetonlar çözülür, çözüle
   assert.deepEqual(out.entries[0], { name: 'Ada Kaya', schoolNo: '0457', section: '5-A', points: 2 });
   assert.equal(out.note, 'Eşleşemeyen: Ada Kaya, (çözülemedi)');
   assert.equal(await revealText(`"1","${a}","5-A"`, TEACHER_KEYS.privateKey), '"1","Ada Kaya","5-A"');
+});
+test('öğrenci listesi: Excel yapıştırma, noktalı virgül, başlık, hatalı ve tekrar eden satır', () => {
+  const r = parseRoster('Ad Soyad\tOkul No\nAyşe Kaya\t0101\nMert;Yılmaz;102\n103 Zeynep Tunç\nAli\t104\n"Can Demir",105\nAyşe Kaya\t0101\nxx yy\n\n');
+  assert.deepEqual(r.rows.map(x => [x.name, x.schoolNo]), [['Ayşe Kaya', '0101'], ['Mert Yılmaz', '102'], ['Zeynep Tunç', '103'], ['Can Demir', '105']]);
+  assert.deepEqual(r.errors.map(e => [e.line, e.reason]), [[5, 'NO_NAME'], [7, 'DUPLICATE'], [8, 'NO_NUMBER']]);
+  assert.equal(parseRoster('\uFEFFAd;Soyad;No\r\nİsmail;Işık;0042\r\n').rows[0].schoolNo, '0042', 'BOM ve CRLF, baştaki sıfır');
+});
+test('liste adı karşılaştırması büyük/küçük harf ve Türkçe İ/ı farkını yok sayar', () => {
+  assert.ok(sameName('ayşe  KAYA', 'Ayşe Kaya'));
+  assert.ok(sameName('İSMAİL IŞIK', 'ismail ışık'));
+  assert.ok(!sameName('Ayşe Kaya', 'Ayşe Kara'));
 });
 test('takma adlar benzersiz', () => {
   const used = new Set();

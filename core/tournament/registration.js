@@ -12,9 +12,9 @@
  * olduğu için `registerEntry` orada atomiktir: aynı numarayla eşzamanlı iki
  * başvurudan yalnız biri kart oluşturur, ikincisi mevcut kaydı değiştirmez.
  */
-import { isValidSection } from './config.js?v=2026-12-20.4';
-import { isSealed } from './seal.js?v=2026-12-20.4';
-import { seededRandom } from './pairing.js?v=2026-12-20.4';
+import { isValidSection } from './config.js?v=2026-12-20.5';
+import { isSealed } from './seal.js?v=2026-12-20.5';
+import { seededRandom } from './pairing.js?v=2026-12-20.5';
 
 export const MESSAGES = Object.freeze({
   NAME_REQUIRED: 'Adını ve soyadını yaz.',
@@ -34,6 +34,39 @@ export function validateIdentity(input) {
   if (!/^\d{1,8}$/.test(schoolNo)) errors.push('SCHOOL_NO_INVALID');
   return errors.length ? { ok: false, errors } : { ok: true, value: { name, schoolNo } };
 }
+
+/**
+ * Öğretmenin yapıştırdığı ya da yüklediği öğrenci listesini okur (tarayıcıda).
+ * Her satırda bir öğrenci: ad, soyad ve okul numarası; ayraç sekme (Excel'den
+ * yapıştırma), noktalı virgül, virgül ya da boşluk. Numara, yalnız rakamdan
+ * oluşan sütundur (baştaki sıfır korunur); kalan sütunlar ad olarak birleşir.
+ * Rakam içermeyen ilk satır başlık sayılıp atlanır.
+ * @returns {{rows:Array<{name, schoolNo, line}>, errors:Array<{line, text, reason}>}}
+ */
+export function parseRoster(text) {
+  const rows = [], errors = [], seen = new Map();
+  const lines = String(text ?? '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  lines.forEach((raw, i) => {
+    const line = i + 1, t = raw.trim();
+    if (!t) return;
+    const cells = (/[\t;]/.test(t) ? t.split(/[\t;]/) : t.includes(',') ? t.split(',') : t.split(/\s+/)).map(c => c.trim().replace(/^"(.*)"$/, '$1').trim()).filter(Boolean);
+    const nums = cells.filter(c => /^\d{1,8}$/.test(c));
+    if (!nums.length) { if (!rows.length && !errors.length) return; errors.push({ line, text: t, reason: 'NO_NUMBER' }); return; }
+    if (nums.length > 1) { errors.push({ line, text: t, reason: 'MANY_NUMBERS' }); return; }
+    const id = validateIdentity({ name: cells.filter(c => c !== nums[0]).join(' '), schoolNo: nums[0] });
+    if (!id.ok) { errors.push({ line, text: t, reason: 'NO_NAME' }); return; }
+    if (seen.has(id.value.schoolNo)) { errors.push({ line, text: t, reason: 'DUPLICATE', first: seen.get(id.value.schoolNo) }); return; }
+    seen.set(id.value.schoolNo, line);
+    rows.push({ ...id.value, line });
+  });
+  return { rows, errors };
+}
+
+/** Aynı kişi mi? Büyük/küçük harf, Türkçe İ/ı ve fazla boşluk farkı yok sayılır. */
+export const sameName = (a, b) => {
+  const n = s => String(s ?? '').toLocaleLowerCase('tr-TR').normalize('NFC').replace(/\s+/g, ' ').trim();
+  return n(a) === n(b);
+};
 
 /**
  * Sunucuda: `name` ve `schoolNoSealed` şifreli jeton olmalı. Düz okul numarası
