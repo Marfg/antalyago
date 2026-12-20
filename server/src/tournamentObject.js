@@ -13,14 +13,14 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js';
-import { validateRegistration, registerEntry, assignNickname, rulesSummary, MESSAGES, createRegistry } from '../../core/tournament/registration.js';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js';
-import { standingsCsv } from '../../core/tournament/standings.js';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey } from './crypto.js';
-import { isPublicJwk, isWrappedKey } from '../../core/tournament/seal.js';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js';
-import { json, fail, readJson } from './http.js';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-20.1';
+import { validateRegistration, registerEntry, assignNickname, rulesSummary, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-20.1';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-20.1';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-20.1';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey } from './crypto.js?v=2026-12-20.1';
+import { isPublicJwk, isWrappedKey } from '../../core/tournament/seal.js?v=2026-12-20.1';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-20.1';
+import { json, fail, readJson } from './http.js?v=2026-12-20.1';
 
 const DAY = 86400000;
 const STUDENT_SESSION_MS = 14 * DAY;
