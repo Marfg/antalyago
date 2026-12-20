@@ -288,3 +288,9 @@ SGF işaretler: `TR[...]` = üçgen, `SQ[...]` = kare, `CR[...]` = daire
      sonra değiştirilmez: bütün öğrenci şifreleri geçersiz olur. Yayındaki
      sayfa sunucuyu yalnız `turnuva.html`'deki `data-turnuva-api` ile bulur;
      `?api=` yalnız yerelde geçerlidir.
+   - **Önbellek damgası:** antalyago.net Cloudflare arkasında; .js/.css saatlerce
+     önbellekte kalır. Turnuva sayfasında değişen her yayından önce
+     `npm run stamp-tournament` çalıştır: turnuva.html'den başlayıp bütün
+     göreli importlara yeni `?v=` basar. `npm run test-tournament` damgasız
+     ya da karışık sürümlü import bulursa başarısız olur. Yeni import eklerken
+     damgayı unutma; betik yeniden çalıştırılınca ekler.

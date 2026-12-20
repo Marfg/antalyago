@@ -16,12 +16,12 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js';
-import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js';
-import { validateIdentity } from '../../core/tournament/registration.js';
-import { renderBoard, coordName } from './board.js';
-import { rebuildBoard } from '../../core/tournament/match.js';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.1';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.1';
+import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.1';
+import { validateIdentity } from '../../core/tournament/registration.js?v=2026-12-20.1';
+import { renderBoard, coordName } from './board.js?v=2026-12-20.1';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.1';
 
 const api = createClient();
 const root = document.getElementById('tn-app');

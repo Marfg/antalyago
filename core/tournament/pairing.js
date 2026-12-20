@@ -15,7 +15,7 @@
  * bay almaz ve puan kaybetmez: `unpaired` listesinde öğretmene "Ek saat iste"
  * için döner. Kural sessizce esnetilmez.
  */
-import { maxWeightMatching } from './matching.js';
+import { maxWeightMatching } from './matching.js?v=2026-12-20.1';
 
 /** Tohumlu RNG (mulberry32): aynı tohum aynı kura. */
 export function seededRandom(seed) {
