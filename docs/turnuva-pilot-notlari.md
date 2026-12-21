@@ -116,7 +116,17 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
 - → Yapıldı (PR bekliyor). Yapılacak (öğretmen): 1. tur için 24 ve 25
   Aralık'ı ve 18.00/19.00/20.00'ı açmak; öğrenciler kayıtta 3 saat seçer.
 
-### 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
+### 7b. Saat tercih sırası (2026-12-21)
+- Öğrenci saatleri sırayla seçer: ilk dokunduğu 1. tercih. Eşleştirme ortak
+  saatlerden iki oyuncunun sıra toplamı en küçük olanı seçer (eşitse en az
+  yoğun); çift seçiminde de küçük bir ağırlığı var (PREF_W).
+- Sırasız kaydedilmiş seçimler (ilk 42 kayıt) kartta "saatlerini yeniden seç"
+  bildirimi alır; seçmezlerse eski seçimleri dokundukları sırayla kullanılır.
+  Sonradan açılan saat de sıralı seçimi olanlara "Yeni açılan saat" diye
+  duyurulur (slot.addedAt > seçim zamanı).
+- Oyun aralığı 18.00–22.15: hazır saatlere 21.00 eklendi (bitiş 22.15).
+
+## 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
 Tavsiye niteliğinde değerlendirildi. Uygulananlar:
 - Terimler: "Turnuvaya kayıt ol", "Oyuncu girişi", "Oyuncu kartım",
   "Maçları izle", "Turnuva kuralları", "Maçıma gir"; site menüsünde

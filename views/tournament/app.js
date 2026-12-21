@@ -16,13 +16,13 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-20.8';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-20.8';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-20.8';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-20.8';
-import { renderBoard, coordName } from './board.js?v=2026-12-20.8';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-20.8';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-20.8';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.1';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.1';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.1';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.1';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.1';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.1';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.1';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -258,7 +258,7 @@ function registerStep(n) {
     const paint = () => (err.textContent = '', fill(body, ...(rounds.length ? rounds.map(r => slotPicker(r, availOf(r), paint)) : [h('section', { class: 'tn-card' }, h('p', { text: 'Öğretmen oyun günlerini henüz açmadı. Açınca kartından saatlerini seçeceksin.' }))])));
     paint();
     screen(...stepHeader(2, 'Ne zaman oynayabilirsin?'),
-      h('p', { text: `Her tur 2 gün sürer. Oynayabileceğin ${info.rules?.slotPicks || 3} saati işaretle; eşleşmen bu saatlere göre yapılır.` }),
+      h('p', { text: `Her tur 2 gün sürer. Oynayabileceğin ${info.rules?.slotPicks || 3} saati sırayla seç: ilk dokunduğun 1. tercihin olur. Eşleşmen önce ikinizin de üst sıraya koyduğu saate yapılır.` }),
       h('p', { class: 'tn-note', text: `Oyunlar ${info.rules?.slotWindow?.from || '18.00'} ile ${info.rules?.slotWindow?.to || '22.00'} arasındadır. Bir oyun en çok 1 saat 15 dakika sürer. Saatler Türkiye saatidir.` }),
       body, err,
       h('div', { class: 'tn-row' }, btn('Geri', () => go('kayit-1'), 'tn-btn tn-ghost'), btn('Devam', () => {
@@ -280,7 +280,7 @@ function registerStep(n) {
     submit.disabled = true;
     try {
       const [sealedName, sealedNo] = await Promise.all([seal(draft.name, info.teacherKey), seal(draft.schoolNo, info.teacherKey)]);
-      await api.register({ name: sealedName, nameCheck: draft.name, schoolNoSealed: sealedNo, schoolNo: draft.schoolNo, section: draft.section, animal: draft.animal, pin: pin.value, pinRepeat: pin2.value, availability: draft.avail }, draft.name);
+      await api.register({ name: sealedName, nameCheck: draft.name, schoolNoSealed: sealedNo, schoolNo: draft.schoolNo, section: draft.section, animal: draft.animal, pin: pin.value, pinRepeat: pin2.value, availability: Object.fromEntries(Object.entries(draft.avail).map(([r, a]) => [r, { ...a, ranked: true }])) }, draft.name);
       try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* */ }
       go('kart');
     } catch (e) {
@@ -329,7 +329,14 @@ function slotPicker(round, state, repaint, { onChange } = {}) {
   for (const s of slots) { const k = ymd(s.startsAt); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(s); }
   const count = state.slots.length, need = picksNeeded(round), full = count >= need;
   box.append(h('p', { class: `tn-slotcount${full ? ' on' : ''}`, role: 'status', text: state.noneFit ? 'Hiçbir saat uymuyor dedin.'
-    : full ? `${need} saatin hazır ✓ Değiştirmek için birini kaldır.` : count ? `${need} saatten ${count} tanesini işaretledin. ${need - count} tane daha seç.` : `Oynayabileceğin ${need} saati işaretle.` }));
+    : full ? `${need} tercihin hazır ✓ Sırayı değiştirmek için bir saati kaldırıp yeniden seç.` : count ? `${count + 1}. tercihini seç (${need} tercihten ${count} tanesi hazır).` : `Oynayabileceğin ${need} saati sırayla seç: ilk dokunduğun 1. tercihin olur.` }));
+  if (count && !state.noneFit) {
+    const byId = new Map(slots.map(s => [s.id, s]));
+    box.append(h('ol', { class: 'tn-prefs', 'aria-label': 'Tercih sıran' }, state.slots.filter(id => byId.has(id)).map((id, k) => {
+      const s = byId.get(id), p = dayParts(s.startsAt);
+      return h('li', {}, h('b', { text: `${k + 1}. tercih` }), ` ${p.day} ${p.month} ${p.weekday} ${timeKey(s.startsAt)}`);
+    })));
+  }
   for (const [, list] of byDay) {
     const allOn = list.every(s => state.slots.includes(s.id));
     const p = dayParts(list[0].startsAt);
@@ -338,19 +345,19 @@ function slotPicker(round, state, repaint, { onChange } = {}) {
       h('div', { class: 'tn-day-body' },
         h('p', { class: 'tn-day-title', text: `${dayRel(list[0].startsAt) ? `${dayRel(list[0].startsAt)}, ` : ''}${p.day} ${p.month} ${p.weekday}` }),
         h('div', { class: 'tn-times' }, list.map(s => {
-          const on = state.slots.includes(s.id);
+          const on = state.slots.includes(s.id), rank = state.slots.indexOf(s.id) + 1;
           const [icon, part] = partOfDay(s.startsAt);
           const b = btn('', () => {
             if (!on && full) { box.querySelector('.tn-slotcount').textContent = `En çok ${need} saat seçebilirsin. Önce birini kaldır.`; return; }
             state.slots = on ? state.slots.filter(x => x !== s.id) : [...state.slots, s.id];
             if (!on) state.noneFit = false;
             changed();
-          }, `tn-time${on ? ' on' : full ? ' tn-dim' : ''}`, { role: 'checkbox', 'aria-checked': String(on), 'aria-label': `${p.day} ${p.month} ${p.weekday}, saat ${timeKey(s.startsAt)}, ${part}${on ? ', seçildi' : ''}` });
+          }, `tn-time${on ? ' on' : full ? ' tn-dim' : ''}`, { role: 'checkbox', 'aria-checked': String(on), 'aria-label': `${p.day} ${p.month} ${p.weekday}, saat ${timeKey(s.startsAt)}, ${part}${on ? `, ${rank}. tercih` : ''}` });
           b.replaceChildren(h('span', { class: 'tn-time-icon', text: icon, 'aria-hidden': 'true' }),
             h('span', { class: 'tn-time-hour', text: timeKey(s.startsAt) }),
             h('span', { class: 'tn-time-part', text: part }),
             h('span', { class: 'tn-time-end', text: `bitiş ${timeKey(s.startsAt + minutes * 60000)}` }),
-            h('span', { class: 'tn-time-check', 'aria-hidden': 'true', text: '✓' }));
+            h('span', { class: 'tn-time-check', 'aria-hidden': 'true', text: on ? String(rank) : '' }));
           return b;
         })),
       )));
@@ -360,7 +367,7 @@ function slotPicker(round, state, repaint, { onChange } = {}) {
     const matchIds = slots.filter(s => prev.includes(`${dayKey(s.startsAt)} ${timeKey(s.startsAt)}`)).map(s => s.id);
     if (matchIds.length && !matchIds.every(id => state.slots.includes(id))) {
       const labels = slots.filter(s => matchIds.includes(s.id)).map(s => `${dayKey(s.startsAt)} ${timeKey(s.startsAt)}`).join(', ');
-      box.append(btn(`↺ 1. turdaki gibi seç: ${labels}`, () => { state.slots = [...new Set([...state.slots, ...matchIds])]; state.noneFit = false; changed(); }, 'tn-btn tn-ghost tn-wrap'));
+      box.append(btn(`↺ 1. turdaki sırayla seç: ${labels}`, () => { state.slots = [...new Set([...state.slots, ...matchIds])].slice(0, need); state.noneFit = false; changed(); }, 'tn-btn tn-ghost tn-wrap'));
     }
   }
   box.append(btn(state.noneFit ? 'Hiçbiri uymuyor ✓' : 'Hiçbiri uymuyor', () => { state.noneFit = !state.noneFit; if (state.noneFit) state.slots = []; changed(); }, `tn-chip tn-wide${state.noneFit ? ' on' : ''}`, { 'aria-pressed': String(state.noneFit) }));
@@ -456,14 +463,24 @@ async function card() {
         : me.round.current ? 'Sonraki turun eşleşmesi yayınlanınca burada görünecek.' : 'Eşleşmeler yayınlanınca masan ve rengin burada görünecek.' }));
   }
   const missing = Object.entries(me.availability).filter(([, a]) => a.editable && !a.noneFit && !a.slots.length).map(([r]) => r);
-  const availBox = h('section', { class: `tn-card${missing.length ? ' tn-warn' : ''}` }, h('h2', { text: 'Oyun saatlerim' }));
+  const redo = Object.entries(me.availability).filter(([, a]) => a.needsUpdate);
+  const availBox = h('section', { class: `tn-card${missing.length || redo.length ? ' tn-warn' : ''}` }, h('h2', { text: 'Oyun saatlerim' }));
   if (missing.length) availBox.append(h('p', { class: 'tn-big-text', text: `${missing.join(', ')}. tur günleri açıldı! Oynayabileceğin ${info.rules?.slotPicks || 3} saati seç.` }));
+  if (redo.length) {
+    const fresh = [...new Set(redo.flatMap(([, a]) => a.newSlots || []))];
+    availBox.append(h('div', { class: 'tn-notice', role: 'status' },
+      h('p', { class: 'tn-big-text', text: `🔔 ${redo.map(([r]) => r).join(', ')}. tur saatlerini yeniden seç` }),
+      h('p', { text: 'Artık saatlerini tercih sırasıyla seçiyorsun: 1. tercihin en çok istediğin saat olsun. Eşleşmen önce ikinizin de en üst sıraya koyduğu saate yapılır.' }),
+      fresh.length ? h('p', { text: `Yeni açılan saat: ${fresh.join(', ')}` }) : null));
+  }
   for (const [r, a] of Object.entries(me.availability)) {
-    availBox.append(h('p', {}, h('b', { text: `${r}. tur: ` }), a.noneFit ? 'Hiçbiri uymuyor' : a.slots.map(s => s.label).join(', ') || 'Henüz seçmedin'));
+    availBox.append(h('p', {}, h('b', { text: `${r}. tur: ` }), a.noneFit ? 'Hiçbiri uymuyor'
+      : a.slots.map((s, k) => (a.ranked ? `${k + 1}. ${s.label}` : s.label)).join(' · ') || 'Henüz seçmedin'));
   }
   if (!Object.keys(me.availability).length) availBox.append(h('p', { class: 'tn-note', text: 'Öğretmen sonraki turun günlerini açınca saatlerini buradan seçeceksin.' }));
   const editable = Object.values(me.availability).some(a => a.editable);
-  if (editable) availBox.append(btn(missing.length ? 'Saatlerimi seç' : 'Saatlerimi değiştir', () => editAvailability(me), missing.length ? 'tn-btn tn-primary tn-big' : 'tn-btn tn-ghost'));
+  const urgent = missing.length || redo.length;
+  if (editable) availBox.append(btn(redo.length && !missing.length ? 'Saatlerimi sırayla seç' : missing.length ? 'Saatlerimi seç' : 'Saatlerimi değiştir', () => editAvailability(me), urgent ? 'tn-btn tn-primary tn-big' : 'tn-btn tn-ghost'));
   const hist = h('section', { class: 'tn-card' }, h('h2', { text: 'Turlar' }),
     me.history.length ? h('ol', { class: 'tn-history' }, me.history.map(x => h('li', {
       text: x.bye ? `${x.round}. tur: bay, 1 puan` : x.unpaired ? `${x.round}. tur: eşleşme yok` :
@@ -497,15 +514,21 @@ function changeAvatarView(me) {
 async function editAvailability(me) {
   info = await api.info();
   const rounds = Object.keys(me.availability).map(Number).filter(r => me.availability[r]?.editable && (info.slots[r] || []).length);
+  const earlier = {};
   for (const r of rounds) {
-    draft.avail[r] = { slots: (me.availability[r]?.slots || []).map(s => s.id), noneFit: Boolean(me.availability[r]?.noneFit) };
+    const a = me.availability[r] || {};
+    // Sırasız kaydedilmiş seçim baştan seçilir: öğrenci sırayı bilerek versin.
+    if (a.ranked) draft.avail[r] = { slots: (a.slots || []).map(s => s.id), noneFit: Boolean(a.noneFit) };
+    else { draft.avail[r] = { slots: [], noneFit: false }; if (a.slots?.length || a.noneFit) earlier[r] = a.noneFit ? 'Hiçbiri uymuyor' : a.slots.map(s => s.label).join(', '); }
   }
   const body = h('div', { class: 'tn-stack' });
   const err = errorBox();
-  const paint = () => fill(body, ...rounds.map(r => slotPicker(r, availOf(r), paint)));
+  const paint = () => fill(body, ...rounds.flatMap(r => [
+    earlier[r] ? h('p', { class: 'tn-note', text: `${r}. tur için önceki seçimin (sırasız): ${earlier[r]}` }) : null,
+    slotPicker(r, availOf(r), paint)].filter(Boolean)));
   paint();
   screen(h('h1', { text: 'Oyun saatlerim' }),
-    h('p', { text: `Her tur için oynayabileceğin ${info.rules?.slotPicks || 3} saati işaretle.` }), body, err,
+    h('p', { text: `Her tur için oynayabileceğin ${info.rules?.slotPicks || 3} saati sırayla seç: önce en çok istediğin saate dokun.` }), body, err,
     h('div', { class: 'tn-row' }, btn('Vazgeç', () => card(), 'tn-btn tn-ghost'),
       btn('Kaydet', async () => {
         const e = pickError(rounds); if (e) return (err.textContent = e);
@@ -952,12 +975,15 @@ async function teacherEntries(body, filter = '') {
   const slotRoundsOpen = Object.keys(d.slots || {}).map(Number).filter(r => (d.slots[r] || []).length);
   const noSlot = d.entries.filter(e => e.active && slotRoundsOpen.some(r => !e.availability[r]?.count));
   const mismatch = d.entries.filter(e => e.listName && !sameName(e.listName, e.name));
+  const unranked = d.entries.filter(e => e.active && slotRoundsOpen.some(r => e.availability[r]?.count && !e.availability[r]?.ranked));
   fill(body, 
     h('div', { class: 'tn-row tn-between' },
       h('p', { text: `${d.entries.filter(e => e.active).length} aktif kayıt` }),
       btn(d.registrationOpen ? 'Kaydı kapat' : 'Kaydı aç', async () => { await T.setRegistration(!d.registrationOpen); teacherEntries(body, filter); }, 'tn-btn tn-small', { disabled: d.rulesLocked })),
     h('div', { class: 'tn-chips' }, ['', ...d.sections].map(s => btn(s || 'Tümü', () => teacherEntries(body, s), `tn-chip${filter === s ? ' on' : ''}`, { 'aria-pressed': String(filter === s) }))),
     d.allowTotal ? null : h('section', { class: 'tn-card tn-warn' }, h('b', { text: 'Öğrenci listesi yüklenmedi; kayıt kapalı.' }), h('p', {}, h('a', { href: '#ogretmen/liste', text: 'Öğrenci listesini yükle →' }))),
+    unranked.length ? h('section', { class: 'tn-card' }, h('b', { text: `Saatlerini henüz tercih sırasıyla seçmeyen: ${unranked.length} öğrenci` }),
+      h('p', { class: 'tn-note', text: 'Kartlarında "saatlerini yeniden seç" bildirimi görünüyor. Seçmezlerse eski seçimleri, işaretledikleri sırayla kullanılır.' })) : null,
     mismatch.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: `Listedeki adla uyuşmayan kayıt: ${mismatch.length}` }), h('p', { class: 'tn-note', text: 'Numara listede var ama yazılan ad farklı. Öğrenciyle konuşup doğrulayın.' })) : null,
     noSlot.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: `Uygun saat bildirmeyen ya da "Hiçbiri uymuyor" diyen: ${noSlot.length}` }), h('p', { text: noSlot.map(e => `${e.name} (${e.section})`).join(', ') })) : null,
     h('p', { class: 'tn-note', text: 'İlk eşleştirmeden önce kayıtları sınıf listesiyle karşılaştırıp "Doğrulandı" işaretleyin.' }),

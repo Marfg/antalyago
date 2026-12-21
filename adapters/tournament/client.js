@@ -89,7 +89,7 @@ export function createClient(base = apiBase()) {
     async teacherLogin(password, code) { const r = await post('/api/teacher/login', { password, code }); session.set(r.token, 'teacher'); return r; },
     async logout() { try { await post('/api/logout'); } catch { /* yine de yerelde sil */ } session.clear(); myName.clear(); },
     me: () => get('/api/me'),
-    saveAvailability: (round, slots, noneFit) => post('/api/availability', { round, slots, noneFit }),
+    saveAvailability: (round, slots, noneFit) => post('/api/availability', { round, slots, noneFit, ranked: true }),
     changeAvatar: animal => post('/api/avatar', { animal }),
     requestReschedule: (matchId, note) => post('/api/reschedule', { matchId, note }),
     confirmTime: matchId => post('/api/confirm-time', { matchId }),
