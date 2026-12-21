@@ -269,3 +269,10 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tn-animal.on .tn-avatar { --ring: var(--primary); }
 .tn-animal:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 @media (max-width: 380px) { .tn-animal .tn-avatar-md { width: 44px; height: 44px; font-size: 24px; } }
+
+/* Tercih sırası */
+.tn-prefs { margin: 0 0 8px; padding-left: 0; list-style: none; display: grid; gap: 4px; }
+.tn-prefs li { padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.tn-prefs b { color: var(--primary); }
+.tn-notice { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 2px solid var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.tn-notice p { margin: 0; }

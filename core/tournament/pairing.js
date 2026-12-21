@@ -15,7 +15,7 @@
  * bay almaz ve puan kaybetmez: `unpaired` listesinde öğretmene "Ek saat iste"
  * için döner. Kural sessizce esnetilmez.
  */
-import { maxWeightMatching } from './matching.js?v=2026-12-20.8';
+import { maxWeightMatching } from './matching.js?v=2026-12-21.1';
 
 /** Tohumlu RNG (mulberry32): aynı tohum aynı kura. */
 export function seededRandom(seed) {
@@ -59,12 +59,13 @@ export function checkFeasibility(playerCount, rounds) {
   return { ok: true };
 }
 
-const SCORE_W = 1000, COLOR_W = 10, SECTION_W = 5, JITTER = 4, BYE_W = 1e6;
+const SCORE_W = 1000, COLOR_W = 10, SECTION_W = 5, PREF_W = 4, JITTER = 4, BYE_W = 1e6;
 
 /**
  * @param {object} p
  * @param {number} p.round                  1'den başlar
- * @param {Array<{id, section, slots?:string[]}>} p.players  donmuş aktif katılımcılar
+ * @param {Array<{id, section, slots?:string[]}>} p.players  donmuş aktif katılımcılar;
+ *   `slots` tercih sırasıyladır (0 = 1. tercih)
  * @param {Map<string, number>|object} p.points  güncel puanlar
  * @param {ReturnType<typeof buildHistory>} p.history
  * @param {boolean} p.slotMode              ilk iki turda true: yalnız ortak saatli çiftler
@@ -78,7 +79,9 @@ export function pairRound({ round, players, points = {}, history = buildHistory(
   const n = players.length;
   const jitter = Array.from({ length: n * n }, () => Math.floor(rnd() * JITTER));
 
-  const commonSlots = (a, b) => (a.slots || []).filter(s => (b.slots || []).includes(s));
+  // Ortak saatler, iki oyuncunun tercih sıraları toplamına göre (önce ikisinin de en çok istediği).
+  const rankSum = (a, b, s) => a.slots.indexOf(s) + b.slots.indexOf(s);
+  const commonSlots = (a, b) => (a.slots || []).filter(s => (b.slots || []).includes(s)).sort((s, t) => rankSum(a, b, s) - rankSum(a, b, t));
   const bal = id => history.balance.get(id) || 0;
 
   const candidates = [];
@@ -92,8 +95,9 @@ export function pairRound({ round, players, points = {}, history = buildHistory(
       const ba = bal(a.id), bb = bal(b.id);
       const colorCost = Math.sign(ba) === Math.sign(bb) && ba !== 0 ? Math.min(Math.abs(ba), Math.abs(bb)) : 0;
       const sectionCost = round === 1 && a.section === b.section ? 1 : 0;
-      const cost = diff * diff * SCORE_W + colorCost * COLOR_W + sectionCost * SECTION_W + jitter[i * n + j];
-      candidates.push({ i, j, cost, slots });
+      const prefCost = slots.length ? rankSum(a, b, slots[0]) : 0;
+      const cost = diff * diff * SCORE_W + colorCost * COLOR_W + sectionCost * SECTION_W + prefCost * PREF_W + jitter[i * n + j];
+      candidates.push({ i, j, cost, slots, ranks: slots.map(s => rankSum(a, b, s)) });
     }
   }
 
@@ -134,10 +138,11 @@ export function pairRound({ round, players, points = {}, history = buildHistory(
     if (bal(a) !== bal(b)) aBlack = bal(a) < bal(b);
     else if (history.lastColor.get(a) !== history.lastColor.get(b) && history.lastColor.get(a)) aBlack = history.lastColor.get(a) === 'W';
     else aBlack = rnd() < 0.5;
-    return { blackId: aBlack ? a : b, whiteId: aBlack ? b : a, slots: c.slots };
+    return { blackId: aBlack ? a : b, whiteId: aBlack ? b : a, slots: c.slots, ranks: c.ranks };
   });
 
-  // Saat: ortak saatler içinde en az yoğun olan (önce bu turda atanmış masa, sonra seçen kişi sayısı).
+  // Saat: ortak saatler içinde önce iki oyuncunun tercih sırası toplamı en küçük olan; eşitse
+  // en az yoğun olan (önce bu turda atanmış masa, sonra seçen kişi sayısı).
   const popularity = new Map();
   for (const p of players) for (const s of p.slots || []) popularity.set(s, (popularity.get(s) || 0) + 1);
   const load = new Map();
@@ -145,7 +150,8 @@ export function pairRound({ round, players, points = {}, history = buildHistory(
   const result = colored.map((c, k) => {
     let slot = null;
     if (c.slots.length) {
-      slot = [...c.slots].sort((s, t) => (load.get(s) || 0) - (load.get(t) || 0) || (popularity.get(s) || 0) - (popularity.get(t) || 0) || (s < t ? -1 : 1))[0];
+      const rk = s => c.ranks?.[c.slots.indexOf(s)] ?? 0;
+      slot = [...c.slots].sort((s, t) => rk(s) - rk(t) || (load.get(s) || 0) - (load.get(t) || 0) || (popularity.get(s) || 0) - (popularity.get(t) || 0) || (s < t ? -1 : 1))[0];
       load.set(slot, (load.get(slot) || 0) + 1);
     }
     return { table: k + 1, blackId: c.blackId, whiteId: c.whiteId, slot, alternatives: c.slots.filter(s => s !== slot) };

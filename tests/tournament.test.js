@@ -204,6 +204,28 @@ test('hayvan değişince takma ad yenilenir, eski ad serbest kalır', () => {
   assert.ok(reg.nicknames.has(nick) && !reg.nicknames.has('Mavi Tilki'));
   assert.equal(changeAnimal(reg, 'p1', 'Ejderha', 's').ok, false);
 });
+test('saat tercih sırası: ortak saatlerden ikisinin de üst sıradaki seçilir', () => {
+  const players = [
+    { id: 'a', section: '5-A', slots: ['s3', 's1', 's2'] },
+    { id: 'b', section: '6-A', slots: ['s3', 's2', 's1'] },
+  ];
+  const r = pairRound({ round: 1, players, slotMode: true, seed: 1 });
+  assert.equal(r.pairs[0].slot, 's3', 'ikisinin de 1. tercihi');
+  const r2 = pairRound({ round: 1, players: [{ id: 'a', section: '5-A', slots: ['s1', 's2', 's3'] }, { id: 'b', section: '6-A', slots: ['s2', 's3', 's1'] }], slotMode: true, seed: 1 });
+  assert.equal(r2.pairs[0].slot, 's2', 'sıra toplamı en küçük (2. + 1. tercih)');
+});
+test('saat tercih sırası eşleşmeyi de etkiler: ikisinin de 1. tercihi ortak olan çift öne geçer', () => {
+  const players = [
+    { id: 'a', section: '5-A', slots: ['x', 'y'] }, { id: 'b', section: '6-A', slots: ['x', 'y'] },
+    { id: 'c', section: '7-A', slots: ['y', 'x'] }, { id: 'd', section: '8-A', slots: ['y', 'x'] },
+  ];
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const r = pairRound({ round: 1, players, slotMode: true, seed });
+    const key = r.pairs.map(p => [p.blackId, p.whiteId].sort().join('')).sort().join(',');
+    assert.equal(key, 'ab,cd', `kura ${seed}`);
+    assert.deepEqual(r.pairs.map(p => p.slot).sort(), ['x', 'y']);
+  }
+});
 test('kural özeti komi ve bay açıklamasını içerir', () => {
   const s = rulesSummary(config).join(' ');
   assert.match(s, /3,5 puan komi/);
@@ -621,12 +643,12 @@ test('ortak saat yok: ek saat talebi görünür, bay ya da puan yok', () => {
   assert.deepEqual(r.unpaired, ['C']);
   assert.equal(r.reasons[0].code, 'NO_COMMON_SLOT');
 });
-test('birden çok ortak saatte daha az yoğun saat önerilir', () => {
+test('tercih sırası eşitse birden çok ortak saatte daha az yoğun saat önerilir', () => {
   // A ve B diğerleriyle daha önce oynadı: yalnız birbirleriyle eşleşebilirler.
   const history = buildHistory(['C', 'D', 'E', 'F'].flatMap((o, i) => [
     { round: 1, blackId: 'A', whiteId: o }, { round: 1, blackId: o, whiteId: 'B' }]));
   const r = pairRound({ round: 2, slotMode: true, seed: 2, history, players: [
-    { id: 'A', section: '5-A', slots: ['17', '18'] }, { id: 'B', section: '5-B', slots: ['17', '18'] },
+    { id: 'A', section: '5-A', slots: ['17', '18'] }, { id: 'B', section: '5-B', slots: ['18', '17'] },   // sıra toplamı eşit
     { id: 'C', section: '5-C', slots: ['17'] }, { id: 'D', section: '6-A', slots: ['17'] }, { id: 'E', section: '6-B', slots: ['17'] }, { id: 'F', section: '7-A', slots: ['17'] }] });
   const ab = r.pairs.find(p => [p.blackId, p.whiteId].sort().join('') === 'AB');
   assert.ok(ab, 'A ve B eşleşmeli');

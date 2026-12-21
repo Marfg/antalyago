@@ -13,14 +13,14 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-20.8';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-20.8';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-20.8';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-20.8';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-20.8';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-20.8';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-20.8';
-import { json, fail, readJson } from './http.js?v=2026-12-20.8';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.1';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.1';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.1';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.1';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.1';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.1';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.1';
+import { json, fail, readJson } from './http.js?v=2026-12-21.1';
 
 const DAY = 86400000;
 const STUDENT_SESSION_MS = 14 * DAY;
@@ -241,7 +241,8 @@ export class TournamentObject extends DurableObject {
     for (let r = 1; r <= this.cfg.rules.slotRounds; r++) {
       const allowed = new Set((this.slots[r] || []).map(s => s.id));
       const a = input?.[r] || {};
-      out[r] = { slots: [...new Set((Array.isArray(a.slots) ? a.slots : []).filter(s => allowed.has(s)))].slice(0, this.cfg.rules.slotPicks || Infinity), noneFit: Boolean(a.noneFit) };
+      // Dizi sırası tercih sırasıdır (ilk = 1. tercih). `ranked`: öğrenci sırayı bilerek seçti.
+      out[r] = { slots: [...new Set((Array.isArray(a.slots) ? a.slots : []).filter(s => allowed.has(s)))].slice(0, this.cfg.rules.slotPicks || Infinity), noneFit: Boolean(a.noneFit), ranked: Boolean(a.ranked) };
     }
     return out;
   }
@@ -387,7 +388,14 @@ export class TournamentObject extends DurableObject {
       // Saati açılmış her tur listelenir; öğrenci yeni turun saatlerini kartından seçer.
       availability: Object.fromEntries([...new Set([...Object.keys(avail), ...Object.keys(this.slots).filter(r => (this.slots[r] || []).length)])]
         .map(Number).filter(r => r >= 1 && r <= this.cfg.rules.slotRounds).sort((a, b) => a - b)
-        .map(r => { const a = avail[r] || { slots: [], noneFit: false }; return [r, { slots: a.slots.map(id => ({ id, label: this.slotLabelOf(r, id) })), noneFit: a.noneFit, editable: canEdit(r) }]; })),
+        .map(r => {
+          const a = avail[r] || { slots: [], noneFit: false };
+          // Tercih sırası olmadan kaydedilmiş seçim ya da son seçimden sonra açılan saat: öğrenciye duyurulur.
+          const newSlots = a.ranked ? (this.slots[r] || []).filter(s => (s.addedAt || 0) > (a.updatedAt || 0)).map(s => s.label) : [];
+          const touched = a.slots.length || a.noneFit;
+          return [r, { slots: a.slots.map(id => ({ id, label: this.slotLabelOf(r, id) })), noneFit: a.noneFit, editable: canEdit(r),
+            ranked: Boolean(a.ranked), needsUpdate: canEdit(r) && Boolean(touched) && (!a.ranked || newSlots.length > 0), newSlots }];
+        })),
       next, history,
       status: this.t.status,
       final: this.t.status === 'final' ? { rank: this.t.finalStandings.find(x => x.id === playerId)?.rank ?? null } : null,
@@ -492,7 +500,9 @@ export class TournamentObject extends DurableObject {
         if (!(r >= 1 && r <= this.cfg.rules.rounds)) return fail(400, 'INVALID_ROUND');
         if (this.t.rounds.some(x => x.no === r && x.status !== 'draft')) return fail(409, 'ROUND_PUBLISHED');
         const starts = [...new Set((body.startsAt || []).map(Number).filter(Number.isFinite))].sort((a, b) => a - b);
-        this.slots[r] = starts.map(ms => ({ id: `r${r}-${ms}`, startsAt: ms, label: slotLabel(ms) }));
+        const before = new Map((this.slots[r] || []).map(s => [s.id, s]));
+        // addedAt: sonradan eklenen saati öğrencinin kartında "yeni saat" diye duyurmak için.
+        this.slots[r] = starts.map(ms => { const id = `r${r}-${ms}`; return { id, startsAt: ms, label: slotLabel(ms), addedAt: before.has(id) ? (before.get(id).addedAt || 0) : now }; });
         this.audit('slots', { round: r, count: starts.length }, now);
         await this.saveCore();
         return json({ ok: true, slots: this.slots[r] });
@@ -585,7 +595,7 @@ export class TournamentObject extends DurableObject {
         return {
           id: e.id, name: e.name, schoolNo: e.schoolNo, section: e.section, nickname: e.nickname, verified: e.verified, active: e.active, createdAt: e.createdAt,
           listName: this.allow[e.lookupKey]?.name || null,
-          availability: Object.fromEntries(Object.entries(a).map(([r, x]) => [r, { count: x.slots.length, noneFit: x.noneFit }])),
+          availability: Object.fromEntries(Object.entries(a).map(([r, x]) => [r, { count: x.slots.length, noneFit: x.noneFit, ranked: Boolean(x.ranked) }])),
           resetPending: Boolean(this.resetAllowed[e.id]),
         };
       }),

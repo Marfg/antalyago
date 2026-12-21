@@ -221,16 +221,22 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
   await button(page, 'Devam').click();
   await page.getByRole('heading', { name: 'Ne zaman oynayabilirsin?' }).waitFor();
   const r1 = page.locator('section.tn-slotcard').nth(0), r2 = page.locator('section.tn-slotcard').nth(1);
-  await r1.getByText('Oynayabileceğin 3 saati işaretle.').waitFor();
+  await r1.getByText('Oynayabileceğin 3 saati sırayla seç: ilk dokunduğun 1. tercihin olur.').waitFor();
   await r1.locator('button.tn-time').nth(0).click();
   await button(page, 'Devam').click();
   await page.getByText(/1\. tur için 3 saat işaretle \(şu an 1\)/).waitFor();
   for (const k of [1, 2, 3]) await r1.locator('button.tn-time').nth(k).click();
   await r1.getByText('En çok 3 saat seçebilirsin. Önce birini kaldır.').waitFor();
   assert(await r1.locator('button.tn-time[aria-checked="true"]').count() === 3, 'en çok 3 saat');
+  assert(await r1.locator('button.tn-time').nth(2).locator('.tn-time-check').innerText() === '3', 'üçüncü dokunulan 3. tercih');
+  assert((await r1.locator('ol.tn-prefs li').allInnerTexts()).map(t => t.split(' ')[0]).join(',') === '1.,2.,3.', 'tercih listesi');
+  await r1.locator('button.tn-time').nth(0).click();                       // 1. tercihi kaldır: diğerleri yukarı kayar
+  assert(await r1.locator('button.tn-time').nth(1).locator('.tn-time-check').innerText() === '1', 'sıra kaydı');
+  await r1.locator('button.tn-time').nth(0).click();                       // yeniden ekle: artık 3. tercih
+  assert(await r1.locator('button.tn-time').nth(0).locator('.tn-time-check').innerText() === '3', 'yeniden eklenen sona gider');
   await r2.locator('button.tn-time').first().click();
-  await r1.getByText(/3 saatin hazır/).waitFor();
-  await r2.getByText(/1 saatin hazır/).waitFor();
+  await r1.getByText(/3 tercihin hazır/).waitFor();
+  await r2.getByText(/1 tercihin hazır/).waitFor();
   await shot(page, '2-kayit-saat');
   await button(page, 'Devam').click();
   await page.locator('#tn-pin').fill(CAN.pin);
@@ -299,6 +305,7 @@ await test('öğretmen eşleşmeyi gerçek adlarla görür ve yayınlar', async 
   await button(page, '3. tur').click();
   await page.locator('button.tn-date').nth(2).click();
   assert(await page.locator('.tn-slotmaker .tn-chips button', { hasText: /^\d\d\.30$/ }).count() === 0, 'yalnız tam saatler');
+  assert(await page.locator('.tn-slotmaker .tn-chips button', { hasText: /^21\.00$/ }).count() === 1, '21.00 hazır saatlerde');
   await button(page, '19.00').click();
   await page.getByText(/3\. tura 1 yeni saat eklenecek/).waitFor();
   await shot(page, '3-ogretmen-saat');

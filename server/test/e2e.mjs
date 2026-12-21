@@ -241,6 +241,25 @@ await step('yetkisiz okumalar reddedilir', async () => {
 });
 
 let round1;
+await step('tercih sırası: sırasız kayıt bildirim alır; sırayla kaydedince kalkar; yeni açılan saat yeniden bildirir', async () => {
+  const t = tokens.get(students[1].schoolNo);
+  const before = (await get('/api/me', { token: t })).data.availability[1];
+  assert.equal(before.ranked, false);
+  assert.equal(before.needsUpdate, true, 'eski (sırasız) seçim yeniden seçilmeli');
+  const saved = await post('/api/availability', { round: 1, slots: [slotR1], noneFit: false, ranked: true }, { token: t });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.card.availability[1].needsUpdate, false);
+  const cur = (await get('/api/info')).data.slots[1].map(s => s.startsAt);
+  await new Promise(r => setTimeout(r, 5));
+  const add = await post('/api/teacher/slots', { round: 1, startsAt: [...cur, cur[0] + 3 * 3600000] }, { token: teacher });
+  assert.equal(add.status, 200);
+  const after = (await get('/api/me', { token: t })).data.availability[1];
+  assert.equal(after.needsUpdate, true, 'yeni saat açılınca yeniden bildirilir');
+  assert.equal(after.newSlots.length, 1);
+  const kept = add.data.slots.find(s => s.startsAt === cur[0]);
+  assert.ok(kept.addedAt < add.data.slots.at(-1).addedAt, 'eski saatin eklenme zamanı korunur');
+});
+
 await step('avatar: kayıtta seçilen hayvan takma ada yansır; ilk tur öncesi değiştirilebilir', async () => {
   const t = tokens.get(students[0].schoolNo);
   const bad = await post('/api/avatar', { animal: 'Ejderha' }, { token: t });
