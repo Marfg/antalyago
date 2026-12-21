@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { totpAt } from '../src/crypto.js';
+import { makeSubscriber, verifyVapid, startReceiver } from './push-receiver.mjs';
 import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, isSealed } from '../../core/tournament/seal.js';
 
 const API = process.env.API || 'http://127.0.0.1:8787';
@@ -442,7 +443,30 @@ await step('iki pas → sayım; itiraz → hakem; sonuç kendiliğinden kesinle�
     const r = await post(`/api/match/${matchId}/command`, { type: 'pass', expectedVersion: v.version }, { token: tok });
     assert.equal(r.status, 200, JSON.stringify(r.data));
   }
+  const receiver = await startReceiver(8797);
+  const phone = await makeSubscriber('http://127.0.0.1:8797/telefon');
+  assert.equal((await post('/api/teacher/push-subscribe', { subscription: { ...phone.subscription, endpoint: 'https://kotu.example/p' } }, { token: teacher })).status, 400, 'bilinmeyen sunucu reddedilir');
+  assert.equal((await post('/api/teacher/push-subscribe', { subscription: phone.subscription }, { token: tokens.get(students[0].schoolNo) })).status, 403, 'öğrenci abone olamaz');
+  const subd = await post('/api/teacher/push-subscribe', { subscription: phone.subscription, label: 'deneme' }, { token: teacher });
+  assert.equal(subd.status, 200, JSON.stringify(subd.data));
+  const before = (await get('/api/teacher/alerts', { token: teacher })).data.alerts.length;
   await post(`/api/match/${matchId}/command`, { type: 'disputeScore' }, { token: whiteToken });
+  const alerts = (await get('/api/teacher/alerts', { token: teacher })).data;
+  assert.equal(alerts.alerts.length, before + 1, 'itiraz uyarı olur');
+  assert.match(alerts.alerts.at(-1).text, /Sayımda anlaşamadılar/);
+  assert.ok(alerts.open.some(o => o.matchId === matchId));
+  for (let i = 0; i < 40 && !receiver.received.length; i++) await sleep(100);
+  assert.equal(receiver.received.length, 1, 'telefona bir bildirim gider');
+  const got = receiver.received[0];
+  assert.equal(got.headers['content-encoding'], 'aes128gcm');
+  assert.equal((await verifyVapid(got.headers.authorization)).aud, 'http://127.0.0.1:8797');
+  const msg = await phone.decrypt(got.body);
+  assert.match(msg.title, /1\. masa/);
+  assert.equal(msg.url, `/turnuva.html#mac-${matchId}`);
+  assert.ok(!students.some(s => JSON.stringify(msg).includes(s.name.split(' ')[1])) && !JSON.stringify(got.body.toString('latin1')).includes('masa'), 'şifreli; ad yok');
+  const test = await post('/api/teacher/push-test', {}, { token: teacher });
+  assert.equal(test.data.sent, 1);
+  await receiver.close();
   const live = (await get('/api/teacher/live', { token: teacher })).data;
   assert.equal(live.tables[0].table, 1, 'yardım isteyen masa önce');
   assert.ok(live.counts.referee >= 1);

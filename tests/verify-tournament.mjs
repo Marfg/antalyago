@@ -423,6 +423,31 @@ await test('öğretmenin maç ekranında gerçek ad ve şube görünür', async 
   assert(await page.locator('.tn-chat:not([hidden])').count() === 0, 'öğretmen sohbet panelini görmemeli');
 });
 
+await test('oyuncu hakem çağırınca öğretmen panelinde kırmızı şerit çıkar; bildirim ayar kartı görünür', async () => {
+  const { page } = teacher;
+  await button(black, 'Hakem çağır').first().click();
+  await black.getByRole('button', { name: 'Hakem çağrıldı' }).first().waitFor();
+  const bar = page.locator('.tn-alertbar:not([hidden])');
+  await bar.waitFor({ timeout: 15_000 });
+  await bar.getByText(`Hakem çağrısı: ${table.table}. masa`).waitFor();
+  await bar.getByRole('link', { name: /Siyah oyuncu hakem çağırdı/ }).waitFor();
+  await shot(page, '5-hakem-seridi');
+  await bar.getByRole('button', { name: 'Tamam' }).click();
+  assert(await page.locator('.tn-alertbar:not([hidden])').count() === 0, 'Tamam şeridi kapatır');
+  const al = await call('GET', '/api/teacher/alerts', { token: teacherToken });
+  assert(al.alerts.length === 1 && al.alerts[0].reason === 'HELP_BLACK', 'tek uyarı');
+  await page.waitForTimeout(11_000);
+  assert(await page.locator('.tn-alertbar:not([hidden])').count() === 0, 'yeni çağrı yokken şerit geri gelmez');
+  const back = page.url();
+  await page.goto(back.replace(/#.*$/, '#ogretmen/canli'));
+  await page.getByRole('heading', { name: '🔔 Hakem çağrısı bildirimleri' }).waitFor();
+  // Başsız test tarayıcısında bildirim izni hep kapalıdır: abonelik akışı sunucu uçtan uca testinde denenir.
+  await page.getByText(/Bu cihaza bildirim aç|Bildirim izni kapalı/).first().waitFor();
+  await shot(page, '5-bildirim-karti');
+  assert(await page.locator('.tn-alertbar:not([hidden])').count() === 0, 'sekme değişince şerit geri gelmez');
+  await page.goto(back);
+});
+
 const dialogYes = (page, name) => page.locator('dialog.tn-dialog').getByRole('button', { name, exact: true });
 const passBoth = async () => {
   await button(black, 'Pas').click();

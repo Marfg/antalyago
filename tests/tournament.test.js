@@ -788,6 +788,39 @@ test('CSV şifre ve okul numarası içermez', () => {
   assert.ok(!/numara|şifre|pin/i.test(csv));
 });
 
+/* ── Hakem çağrısı bildirimi (Web Push) ── */
+const { encryptPayload, vapidHeader, vapidPublicKey, generateVapidJwk, cleanSubscription, isPushEndpoint, sendPush } = await import('../server/src/webpush.js');
+const { makeSubscriber, verifyVapid } = await import('../server/test/push-receiver.mjs');
+test('Web Push: içerik RFC 8291 ile şifrelenir, yalnız abonenin anahtarı açar', async () => {
+  const sub = await makeSubscriber('https://web.push.apple.com/abc');
+  const body = await encryptPayload(JSON.stringify({ title: '🔔 3. masa', body: 'Sayımda anlaşamadılar' }), sub.subscription.keys);
+  assert.deepEqual(await sub.decrypt(body), { title: '🔔 3. masa', body: 'Sayımda anlaşamadılar' });
+  const other = await makeSubscriber('https://web.push.apple.com/xyz');
+  await assert.rejects(() => other.decrypt(body), 'başka cihaz açamaz');
+});
+test('Web Push: VAPID imzası doğrulanır; hedef kitle itme sunucusudur', async () => {
+  const jwk = await generateVapidJwk();
+  const claims = await verifyVapid(await vapidHeader('https://web.push.apple.com/abc', jwk, { now: 1_000_000 }));
+  assert.equal(claims.aud, 'https://web.push.apple.com');
+  assert.equal(claims.key, vapidPublicKey(jwk));
+  assert.equal(claims.exp, 1000 + 12 * 3600);
+});
+test('Web Push: yalnız bilinen itme sunucularına abone olunur', async () => {
+  const sub = (await makeSubscriber('https://web.push.apple.com/abc')).subscription;
+  assert.ok(cleanSubscription(sub));
+  assert.ok(isPushEndpoint('https://fcm.googleapis.com/fcm/send/x'));
+  assert.equal(cleanSubscription({ ...sub, endpoint: 'https://kotu.example/push' }), null);
+  assert.equal(cleanSubscription({ ...sub, endpoint: 'https://push.apple.com.kotu.example/x' }), null);
+  assert.equal(cleanSubscription({ ...sub, endpoint: 'http://127.0.0.1:8797/p' }), null, 'yerel adres yalnız denemede');
+  assert.ok(cleanSubscription({ ...sub, endpoint: 'http://127.0.0.1:8797/p' }, { allowLocal: true }));
+  assert.equal(cleanSubscription({ ...sub, keys: { p256dh: 'AAAA', auth: sub.keys.auth } }), null);
+});
+test('Web Push: abonelik silinmişse (410) "gone" döner', async () => {
+  const sub = (await makeSubscriber('https://web.push.apple.com/abc')).subscription;
+  const r = await sendPush(sub, { title: 'x' }, await generateVapidJwk(), { fetchImpl: async () => ({ status: 410 }) });
+  assert.deepEqual([r.ok, r.gone], [false, true]);
+});
+
 await Promise.all(pending);
 console.log(`\nToplam: ${passed + failed}  ✓ ${passed}  ✗ ${failed}`);
 if (failed) process.exit(1);

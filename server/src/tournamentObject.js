@@ -13,14 +13,25 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.1';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.1';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.1';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.1';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.1';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.1';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.1';
-import { json, fail, readJson } from './http.js?v=2026-12-21.1';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.2';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.2';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.2';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.2';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.2';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.2';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.2';
+import { json, fail, readJson } from './http.js?v=2026-12-21.2';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.2';
+
+/** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
+const ALERT_TEXT = reason => {
+  const [kind, color] = String(reason).split('_');
+  const who = color === 'BLACK' ? 'Siyah' : color === 'WHITE' ? 'Beyaz' : '';
+  if (kind === 'DISPUTE') return `Sayımda anlaşamadılar (${who} itiraz etti)`;
+  if (kind === 'REPETITION') return 'Aynı konum tekrarlandı';
+  if (kind === 'NO') return 'İki oyuncu da gelmedi';
+  return `${who || 'Bir'} oyuncu hakem çağırdı`;
+};
 
 const DAY = 86400000;
 const STUDENT_SESSION_MS = 14 * DAY;
@@ -41,7 +52,9 @@ export class TournamentObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
-      const [core, creds, sessions, allow] = await Promise.all([ctx.storage.get('core'), ctx.storage.get('creds'), ctx.storage.get('sessions'), ctx.storage.get('allowlist')]);
+      const [core, creds, sessions, allow, notify] = await Promise.all([ctx.storage.get('core'), ctx.storage.get('creds'), ctx.storage.get('sessions'), ctx.storage.get('allowlist'), ctx.storage.get('notify')]);
+      // Hakem çağrıları ve öğretmenin bildirim aldığı cihazlar.
+      this.notify = notify || { alerts: [], seen: {}, subs: [] };
       this.loadCore(core);
       this.creds = creds || {};
       this.sessions = sessions || {};
@@ -78,6 +91,40 @@ export class TournamentObject extends DurableObject {
   }
   saveCreds() { return this.ctx.storage.put('creds', this.creds); }
   saveAllow() { return this.ctx.storage.put('allowlist', this.allow); }
+  saveNotify() { return this.ctx.storage.put('notify', this.notify); }
+
+  vapid() {
+    try { const j = JSON.parse(this.env.VAPID_JWK || 'null'); return j?.d && j?.x && j?.y ? j : null; } catch { return null; }
+  }
+  pushOpts() { return { allowLocal: this.env.PUSH_ALLOW_LOCAL === '1' }; }
+
+  /** Yeni hakem nedenlerini uyarı yapar; telefona bildirim gönderir (yanıtı bekletmez). */
+  async raiseAlerts(summary, now) {
+    const reasons = summary.referee?.reasons || [];
+    const seen = this.notify.seen[summary.matchId] || 0;
+    if (reasons.length < seen) this.notify.seen[summary.matchId] = reasons.length;   // öğretmen kapattı, sayım sıfırlandı
+    if (reasons.length <= seen) return;
+    const fresh = reasons.slice(seen).map(reason => ({
+      id: randomHex(6), at: now, matchId: summary.matchId, round: summary.round, table: summary.table, reason, text: ALERT_TEXT(reason),
+    }));
+    this.notify.seen[summary.matchId] = reasons.length;
+    this.notify.alerts = [...this.notify.alerts, ...fresh].slice(-100);
+    await this.saveNotify();
+    const last = fresh.at(-1);
+    this.ctx.waitUntil(this.pushAll({
+      title: `🔔 ${last.table}. masa · ${last.round}. tur`, body: last.text,
+      url: `/turnuva.html#mac-${last.matchId}`, tag: `masa-${last.table}`,
+    }));
+  }
+
+  async pushAll(message) {
+    const jwk = this.vapid();
+    if (!jwk || !this.notify.subs.length) return [];
+    const results = await Promise.all(this.notify.subs.map(s => sendPush(s, message, jwk)));
+    const gone = new Set(this.notify.subs.filter((_, i) => results[i].gone).map(s => s.endpoint));
+    if (gone.size) { this.notify.subs = this.notify.subs.filter(s => !gone.has(s.endpoint)); await this.saveNotify(); }
+    return results;
+  }
   /** Kayıt ancak anahtar oluşturulmuş ve öğrenci listesi yüklenmişse açıktır. */
   regOpen() { return Boolean(this.settings.registrationOpen && !this.t.rulesLocked && this.settings.teacherKey && Object.keys(this.allow).length); }
   saveSessions() { return this.ctx.storage.put('sessions', this.sessions); }
@@ -448,6 +495,7 @@ export class TournamentObject extends DurableObject {
     const m = this.matches[summary.matchId];
     if (!m) return fail(404, 'NO_MATCH');
     m.summary = summary;
+    await this.raiseAlerts(summary, Date.now());
     let recorded = null;
     if (result) recorded = recordResult(this.t, result);
     await this.saveCore();
@@ -474,6 +522,31 @@ export class TournamentObject extends DurableObject {
       }
       case 'GET entries': return json(this.entriesView());
       case 'GET allowlist': return json(this.allowlistView());
+      case 'GET alerts': {
+        const open = Object.values(this.matches).filter(x => x.summary?.referee?.requested && x.summary.phase !== 'finished')
+          .map(x => ({ matchId: x.summary.matchId, round: x.summary.round, table: x.summary.table }));
+        return json({ alerts: this.notify.alerts.slice(-30), open, devices: this.notify.subs.length, push: Boolean(this.vapid()) });
+      }
+      case 'GET push-key': return json({ publicKey: vapidPublicKey(this.vapid()) });
+      case 'POST push-subscribe': {
+        if (!this.vapid()) return fail(409, 'NO_PUSH_KEY', { message: 'Telefon bildirimi için sunucu anahtarı kurulmamış.' });
+        const sub = cleanSubscription(body?.subscription, this.pushOpts());
+        if (!sub) return fail(400, 'BAD_SUBSCRIPTION', { message: 'Bu tarayıcının bildirim aboneliği tanınmadı.' });
+        const label = String(body?.label || '').slice(0, 40);
+        this.notify.subs = [...this.notify.subs.filter(s => s.endpoint !== sub.endpoint), { ...sub, label, at: now }].slice(-10);
+        this.audit('pushSubscribe', { devices: this.notify.subs.length }, now);
+        await Promise.all([this.saveNotify(), this.saveCore()]);
+        return json({ ok: true, devices: this.notify.subs.length });
+      }
+      case 'POST push-unsubscribe': {
+        this.notify.subs = this.notify.subs.filter(s => s.endpoint !== String(body?.endpoint || ''));
+        await this.saveNotify();
+        return json({ ok: true, devices: this.notify.subs.length });
+      }
+      case 'POST push-test': {
+        const r = await this.pushAll({ title: '🔔 Deneme bildirimi', body: 'Hakem çağrıları bu cihaza böyle gelecek.', url: '/turnuva.html#ogretmen/canli', tag: 'deneme' });
+        return json({ ok: r.some(x => x.ok), sent: r.filter(x => x.ok).length, devices: this.notify.subs.length, statuses: r.map(x => x.status) });
+      }
       case 'POST allowlist': return this.saveAllowlist(body, now);
       case 'POST allowlist-checks': return this.addNameChecks(body, now);
       case 'POST registration': this.settings.registrationOpen = Boolean(body.open); this.audit('registration', { open: this.settings.registrationOpen }, now); await this.saveCore(); return json({ ok: true });

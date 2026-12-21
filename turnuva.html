@@ -9,9 +9,15 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
   <link rel="icon" type="image/png" href="/assets/images/logo-rozet-96.png">
+  <!-- Öğretmen telefonu: ana ekrana eklenince hakem çağrısı bildirimi alabilir. -->
+  <link rel="manifest" href="/turnuva.webmanifest">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Turnuva">
+  <meta name="theme-color" content="#7b5ea7">
   <link rel="stylesheet" href="styles/design-system.css">
   <link rel="stylesheet" href="styles/theme-compat.css">
-  <link rel="stylesheet" href="styles/tournament.css?v=2026-12-21.1">
+  <link rel="stylesheet" href="styles/tournament.css?v=2026-12-21.2">
 </head>
 <body class="page-shell tn-body">
   <a class="skip-link" href="#tn-app">İçeriğe geç</a>
@@ -28,7 +34,7 @@
   </main>
   <noscript><p class="tn-error">Turnuva sayfası JavaScript gerektirir.</p></noscript>
   <script type="module">
-    import('./views/tournament/app.js?v=2026-12-21.1').catch(error => {
+    import('./views/tournament/app.js?v=2026-12-21.2').catch(error => {
       console.error(error);
       document.getElementById('tn-app').textContent = 'Turnuva sayfası açılamadı. Sayfayı yenileyip tekrar dene.';
     });
