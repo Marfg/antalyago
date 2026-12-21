@@ -6,6 +6,7 @@
  *   PIN_PEPPER             öğrenci şifre özetinin ve okul no arama özetinin sırrı
  *   TEACHER_PASSWORD_HASH  öğretmen giriş parolasının "tuz:özet" hâli
  *   TEACHER_TOTP_SECRET    doğrulama uygulaması için base32 sır
+ *   VAPID_JWK              hakem çağrısı telefon bildirimlerinin imza anahtarı (gösterilmez)
  * Öğretmen parolası ve doğrulama sırrı YALNIZ bu terminalde bir kez gösterilir.
  *
  * Önce `npm run deploy` ile Worker bir kez dağıtılmış olmalı. Bu betiği
@@ -23,6 +24,7 @@ import { webcrypto as crypto } from 'node:crypto';
 
 globalThis.crypto ??= crypto;
 const { randomHex, hashTeacherPassword } = await import('../src/crypto.js');
+const { generateVapidJwk } = await import('../src/webpush.js');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.join(here, '..');
@@ -74,6 +76,10 @@ console.log('Cloudflare\'e yükleniyor (antalyago-turnuva, production):');
 
 if (have.has('PIN_PEPPER')) console.log('  · PIN_PEPPER zaten var, dokunulmadı');
 else put('PIN_PEPPER', randomHex(32));
+
+// Bildirim anahtarı yenilenirse cihazlardaki abonelikler geçersiz olur: yalnız eksikse kurulur.
+if (have.has('VAPID_JWK')) console.log('  · VAPID_JWK zaten var, dokunulmadı');
+else put('VAPID_JWK', JSON.stringify(await generateVapidJwk()));
 
 const teacherSet = have.has('TEACHER_PASSWORD_HASH') && have.has('TEACHER_TOTP_SECRET');
 if (teacherSet && !renew) {

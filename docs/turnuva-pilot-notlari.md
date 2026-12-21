@@ -126,6 +126,17 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
   duyurulur (slot.addedAt > seçim zamanı).
 - Oyun aralığı 18.00–22.15: hazır saatlere 21.00 eklendi (bitiş 22.15).
 
+## 7c. Hakem çağrısı bildirimi (2026-12-21)
+- Maç sunucusu her değişikliği turnuvaya bildirir; yeni hakem nedeni
+  (HELP_x, DISPUTE_x, REPETITION, NO_SHOW_BOTH) uyarı olur (son 100).
+- Panel açıkken: 10 sn'de bir /api/teacher/alerts; yeni çağrıda üç bip ve
+  üstte kırmızı şerit (masaya bağlantılı). Sekme gizliyse masaüstü bildirimi.
+- Telefon: Web Push (RFC 8291/8292, server/src/webpush.js), dış kütüphane ve
+  ücretli servis yok. iPhone'da önce "Ana Ekrana Ekle" gerekir (iOS 16.4+).
+  Bildirimde öğrenci adı yok: masa, tur ve sorun türü. Anahtar: VAPID_JWK
+  sırrı (`npm run secrets:prod` eksikse kurar). Abonelik en çok 10 cihaz;
+  silinmiş abonelik (404/410) kendiliğinden düşer.
+
 ## 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
 Tavsiye niteliğinde değerlendirildi. Uygulananlar:
 - Terimler: "Turnuvaya kayıt ol", "Oyuncu girişi", "Oyuncu kartım",

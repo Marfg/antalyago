@@ -16,13 +16,13 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.1';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.1';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.1';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.1';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.1';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.1';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.1';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.2';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.2';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.2';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.2';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.2';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.2';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.2';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -39,6 +39,7 @@ const T = new Proxy(api.teacher, {
   }),
 });
 async function teacherLogout() {
+  stopAlertWatch();
   await clearTeacherKey();
   teacherKey = null; revealCache.clear();
   await api.logout();
@@ -107,7 +108,8 @@ const num = n => String(n).replace('.', ',');
 const scoreTr = sc => (sc ? ` · Siyah ${num(sc.black)} – Beyaz ${num(sc.white)}` : '');
 const reasonTr = { score: 'sayımla', resign: 'terkle', timeout: 'süreyle', forfeit: 'hükmen', referee: 'hakem kararıyla' };
 const helpTr = r => ({ NO_SHOW_BOTH: 'iki oyuncu da gelmedi, saat durdu', REPETITION: 'tekrar eden konum' }[r]
-  || (r.startsWith('DISPUTE_') ? `${colorTr(r.slice(8).toLowerCase())} sayıma itiraz etti` : r));
+  || (r.startsWith('DISPUTE_') ? `${colorTr(r.slice(8).toLowerCase())} sayıma itiraz etti`
+    : r.startsWith('HELP_') ? `${colorTr(r.slice(5).toLowerCase())} hakem çağırdı` : r));
 const phaseTr = { scheduled: 'Bekliyor', playing: 'Oynanıyor', counting: 'Sayımda', review: 'Hakem bekliyor', finished: 'Bitti' };
 
 const tz = { timeZone: 'Europe/Istanbul' };
@@ -146,8 +148,116 @@ async function route() {
   if (hash.startsWith('mac-')) return match(hash.slice(4));
   if (hash === 'izle') return watchList();
   if (hash.startsWith('izle-')) return watch(hash.slice(5));
+  if (session.read()?.role === 'teacher') startAlertWatch();
   if (hash.startsWith('ogretmen')) return teacher(hash.split('/')[1] || 'kayitlar');
   return home();
+}
+
+/* ── Hakem çağrısı uyarısı (öğretmen) ──
+   Panel açıkken 10 saniyede bir yeni çağrılara bakılır: ses, kırmızı şerit ve
+   (izin verildiyse) masaüstü bildirimi. Telefon kilitliyken Web Push ayrıca gelir. */
+const ALERT_SEEN = 'antalyago-turnuva-hakem-son';
+let alertTimer = null, audioCtx = null, alertPrimed = false;
+const alertBar = h('div', { class: 'tn-alertbar', role: 'alert', hidden: true });
+document.body.append(alertBar);
+addEventListener('pointerdown', () => { try { audioCtx ||= new AudioContext(); audioCtx.resume?.(); } catch { /* ses yok */ } }, { capture: true });
+function beep() {
+  try {
+    audioCtx ||= new AudioContext();
+    const t0 = audioCtx.currentTime;
+    for (let k = 0; k < 3; k++) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = k === 1 ? 988 : 784; o.connect(g); g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.0001, t0 + k * 0.28); g.gain.exponentialRampToValueAtTime(0.35, t0 + k * 0.28 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + k * 0.28 + 0.24);
+      o.start(t0 + k * 0.28); o.stop(t0 + k * 0.28 + 0.26);
+    }
+  } catch { /* tarayıcı sesi engelledi: şerit yine görünür */ }
+}
+function showAlerts(list, open) {
+  if (!open.length) { alertBar.hidden = true; return; }
+  const latest = list.filter(a => open.some(o => o.matchId === a.matchId)).slice(-3).reverse();
+  fill(alertBar,
+    h('b', { text: `🔔 Hakem çağrısı: ${open.map(o => `${o.table}. masa`).join(', ')}` }),
+    ...latest.map(a => h('a', { href: `#mac-${a.matchId}`, text: `${a.table}. masa: ${a.text} →` })),
+    btn('Tamam', () => { alertBar.hidden = true; }, 'tn-btn tn-small'));
+  alertBar.hidden = false;
+}
+async function checkAlerts() {
+  if (session.read()?.role !== 'teacher') return stopAlertWatch();
+  let d;
+  try { d = await api.teacher.alerts(); } catch (e) { if (e.status === 401) stopAlertWatch(); return; }
+  const last = Number(localStorage.getItem(ALERT_SEEN) || 0);
+  const fresh = d.alerts.filter(a => a.at > last);
+  const primed = alertPrimed; alertPrimed = true;
+  if (fresh.length) {
+    localStorage.setItem(ALERT_SEEN, String(fresh.at(-1).at));
+    if (primed) {        // panel açılırken bekleyen eski çağrılar için ses çalmaz, şerit yine çıkar
+      beep();
+      const a = fresh.at(-1);
+      if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+        try { new Notification(`🔔 ${a.table}. masa · ${a.round}. tur`, { body: a.text, tag: `masa-${a.table}` }); } catch { /* telefon: yalnız SW */ }
+      }
+    }
+    alertBar.hidden = false;
+  }
+  if (fresh.length || !alertBar.hidden) showAlerts(d.alerts, d.open);
+}
+function startAlertWatch() {
+  if (alertTimer) return;
+  checkAlerts();
+  alertTimer = setInterval(checkAlerts, 10_000);
+}
+function stopAlertWatch() { clearInterval(alertTimer); alertTimer = null; alertPrimed = false; alertBar.hidden = true; }
+
+/* Telefon bildirimi (Web Push) ayarı: Canlı masalar sekmesinin başında. */
+const b64uToBytes = s => { const t = s.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(t + '='.repeat((4 - t.length % 4) % 4)), c => c.charCodeAt(0)); };
+const isIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+async function pushSetup(box) {
+  const d = await api.teacher.alerts().catch(() => null);
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const reg = supported ? await navigator.serviceWorker.getRegistration('/') : null;
+  const sub = reg ? await reg.pushManager.getSubscription() : null;
+  const err = errorBox();
+  const status = h('p', { class: 'tn-note', role: 'status' });
+  const kids = [h('h2', { text: '🔔 Hakem çağrısı bildirimleri' }),
+    h('p', { text: 'Panel açıkken çağrı gelince ses çalar ve ekranın üstünde kırmızı şerit çıkar.' })];
+  if (d && !d.push) kids.push(h('p', { class: 'tn-note', text: 'Telefona bildirim için sunucuda bildirim anahtarı henüz kurulmamış.' }));
+  else if (!supported && isIos() && !isStandalone()) {
+    kids.push(h('p', { class: 'tn-big-text', text: 'Telefonuna bildirim almak için:' }),
+      h('ol', {}, h('li', { text: 'Bu sayfayı Safari\'de aç, alttaki Paylaş düğmesine (□↑) dokun.' }),
+        h('li', { text: '"Ana Ekrana Ekle"yi seç.' }),
+        h('li', { text: 'Ana ekrandaki "Turnuva" simgesinden aç, öğretmen girişi yap ve buraya dön.' })));
+  } else if (!supported) kids.push(h('p', { class: 'tn-note', text: 'Bu tarayıcı anlık bildirimi desteklemiyor. iPhone\'da Safari, bilgisayarda Chrome, Edge ya da Firefox kullan.' }));
+  else if (sub && Notification.permission === 'granted') {
+    kids.push(h('p', { class: 'tn-ok', text: `✓ Bu cihaz bildirim alıyor. Bildirim alan cihaz: ${d?.devices ?? '?'}` }),
+      h('div', { class: 'tn-row' },
+        btn('Deneme bildirimi gönder', async () => {
+          try { const r = await api.teacher.pushTest(); status.textContent = r.sent ? `Gönderildi (${r.sent} cihaz). Birkaç saniye içinde gelmeli.` : 'Gönderilemedi. Bildirimi kapatıp yeniden açmayı dene.'; }
+          catch (e) { showError(err, e); }
+        }, 'tn-btn'),
+        btn('Bu cihazda kapat', async () => {
+          try { await api.teacher.pushUnsubscribe(sub.endpoint); await sub.unsubscribe(); pushSetup(box); } catch (e) { showError(err, e); }
+        }, 'tn-btn tn-ghost')));
+  } else if (Notification.permission === 'denied') {
+    kids.push(h('p', { class: 'tn-error', text: 'Bildirim izni kapalı. Telefonda Ayarlar → Bildirimler → Turnuva bölümünden izin ver, sonra bu sayfayı yenile.' }));
+  } else {
+    kids.push(h('p', { text: 'Telefon kilitliyken de haber almak için bu cihazda bildirimi aç.' }),
+      btn('Bu cihaza bildirim aç', async () => {
+        err.textContent = '';
+        try {
+          if (await Notification.requestPermission() !== 'granted') return (err.textContent = 'Bildirim izni verilmedi.');
+          const r = await navigator.serviceWorker.register('/turnuva-sw.js', { scope: '/' });
+          await navigator.serviceWorker.ready;
+          const { publicKey } = await api.teacher.pushKey();
+          const s = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(publicKey) });
+          await api.teacher.pushSubscribe(s.toJSON(), isIos() ? 'iPhone' : navigator.platform || 'cihaz');
+          pushSetup(box);
+        } catch (e) { showError(err, e); }
+      }, 'tn-btn tn-primary'));
+  }
+  fill(box, ...kids, status, err);
 }
 addEventListener('hashchange', route);
 
@@ -1122,11 +1232,13 @@ function printPairings(d, withNames) {
 }
 
 async function teacherLive(body) {
+  const pushBox = h('section', { class: 'tn-card' });
+  pushSetup(pushBox).catch(() => {});
   const paint = async () => {
     const d = await T.live();
     const reports = await T.reports();
     const c = d.counts;
-    fill(body, 
+    fill(body, pushBox,
       h('p', { class: 'tn-counts', text: `${d.round || '—'}. tur · bekleyen ${c.waiting} · oynanan ${c.playing} · sayımda ${c.counting} · hakem ${c.referee} · biten ${c.finished}` }),
       d.tables.length ? h('div', { class: 'tn-row' },
         btn('🖨 Panoya yazdır (adlarla)', () => printPairings(d, true), 'tn-btn tn-small'),

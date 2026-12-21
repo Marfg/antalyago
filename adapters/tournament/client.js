@@ -119,6 +119,11 @@ export function createClient(base = apiBase()) {
       close: (round, acceptUnfinished, note) => post('/api/teacher/close', { round, acceptUnfinished, note }),
       standings: () => get('/api/teacher/standings'),
       reports: () => get('/api/teacher/reports'),
+      alerts: () => get('/api/teacher/alerts'),
+      pushKey: () => get('/api/teacher/push-key'),
+      pushSubscribe: (subscription, label) => post('/api/teacher/push-subscribe', { subscription, label }),
+      pushUnsubscribe: endpoint => post('/api/teacher/push-unsubscribe', { endpoint }),
+      pushTest: () => post('/api/teacher/push-test', {}),
       reschedules: () => get('/api/teacher/reschedules'),
       async csv() {
         const res = await fetch(`${base}/api/teacher/standings.csv`, { headers: { Authorization: `Bearer ${auth()}` } });

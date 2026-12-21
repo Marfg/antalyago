@@ -25,6 +25,7 @@ new_sqlite_classes = ["TournamentObject", "MatchObject"]
 [vars]
 TOURNAMENT_ID = "pilot"
 ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
+PUSH_ALLOW_LOCAL = "1"           # yalnız yerel: deneme bildirim alıcısı 127.0.0.1
 
 # Üretim. Bağlantılar (bindings) ortama miras geçmez, burada yinelenir.
 [env.production]

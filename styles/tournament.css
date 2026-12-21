@@ -276,3 +276,8 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tn-prefs b { color: var(--primary); }
 .tn-notice { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 2px solid var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); }
 .tn-notice p { margin: 0; }
+
+/* Hakem çağrısı şeridi (öğretmen) */
+.tn-alertbar { position: fixed; top: 0; left: 0; right: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top)); background: #c0392b; color: #fff; box-shadow: 0 4px 14px rgb(0 0 0 / .3); }
+.tn-alertbar a { color: #fff; font-weight: 700; text-decoration: underline; }
+.tn-alertbar .tn-btn { margin-left: auto; color: #c0392b; background: #fff; border-color: #fff; }
