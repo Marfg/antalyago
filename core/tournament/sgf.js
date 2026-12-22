@@ -5,7 +5,7 @@
  * Koordinatlar motordakiyle aynı: x sütun (soldan), y satır (üstten); a=0.
  */
 
-import { istDay } from './timeDeal.js?v=2026-12-21.9';
+import { istDay } from './timeDeal.js?v=2026-12-21.10';
 
 /** SGF değerinde `]` ve `\` kaçırılır; denetim karakterleri boşluk olur. */
 export const sgfText = s => String(s ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').replace(/([\]\\])/g, '\\$1');

@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.9';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.9';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.9';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.9';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.9';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.9';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.9';
-import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.9';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.9';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.10';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.10';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.10';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.10';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.10';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.10';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.10';
+import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.10';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.10';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -135,10 +135,10 @@ function confirmDialog(text, yes = 'Evet', no = 'Vazgeç') {
 /* ── Hakeme mesaj (öğrenci) ──
    Hazır sorun seçeneği + isteğe bağlı kısa not. Maç içinden yazılırsa masa ve
    tur eklenir ve hakem de çağrılır. Öğretmenin yanıtı kartta ve maç ekranında görünür. */
-function messageDialog({ matchId = null } = {}) {
+function messageDialog({ matchId = null, kind: preset = null, title = null } = {}) {
   return new Promise(resolve => {
-    const kinds = MSG_KINDS.filter(k => matchId || !k.match);
-    let kind = null;
+    const kinds = MSG_KINDS.filter(k => (matchId && !title) || !k.match);
+    let kind = preset;
     const err = h('p', { class: 'tn-error', role: 'alert' });
     const chips = h('div', { class: 'tn-kinds', role: 'radiogroup', 'aria-label': 'Sorun ne?' });
     const paint = () => fill(chips, ...kinds.map(k => h('button', {
@@ -158,7 +158,7 @@ function messageDialog({ matchId = null } = {}) {
       } catch (e) { err.textContent = e.message; send.disabled = false; }
     }, 'tn-btn tn-primary');
     const d = h('dialog', { class: 'tn-dialog tn-msgdialog' },
-      h('h2', { text: matchId ? 'Hakeme yaz' : 'Öğretmenine yaz' }),
+      h('h2', { text: title || (matchId ? 'Hakeme yaz' : 'Öğretmenine yaz') }),
       h('p', { class: 'tn-note', text: 'Sorun ne? Birine dokun.' }), chips, note, err,
       h('div', { class: 'tn-row' }, btn('Vazgeç', () => { d.close(); resolve(false); }, 'tn-btn tn-ghost'), send));
     d.addEventListener('close', () => d.remove());
@@ -603,6 +603,10 @@ function login() {
 const dealWhen = ms => `${dateLabel(ms)} ${timeKey(ms)}`;
 const dayOption = day => { const ms = istToMs(day, '12:00'); return `${dayKey(ms)} · ${new Intl.DateTimeFormat('tr-TR', { ...tz, day: 'numeric', month: 'long' }).format(ms)}`; };
 
+/** Saatte gerçek bir sorun: "Maç saatimle ilgili" seçili mesaj; masa bilgisiyle öğretmene gider. */
+const helpLink = (next, refresh) => h('p', { class: 'tn-note' }, 'Saatle ilgili bir sorun mu var? ',
+  btn('Öğretmenine yaz', async () => { if (await messageDialog({ matchId: next.matchId, kind: 'schedule', title: 'Öğretmenine yaz' })) refresh(); }, 'tn-link tn-dealhelp'));
+
 /** Rakiple ortak maç saati: tek teklif hakkı, kabul edilince kilit. */
 function timeDealBox(next, refresh) {
   const d = next.timeDeal;
@@ -610,7 +614,7 @@ function timeDealBox(next, refresh) {
   const err = errorBox();
   if (d.agreed) {
     box.append(h('p', { class: 'tn-ok', text: d.agreed.by === 'teacher' ? `Öğretmenin maç saatini belirledi: ${dealWhen(d.agreed.startsAt)}` : `Saatiniz kesinleşti: ${dealWhen(d.agreed.startsAt)}` }),
-      h('p', { class: 'tn-note', text: 'Bu saat artık değiştirilemez. O saatte "Maçıma gir" düğmesine bas.' }));
+      h('p', { class: 'tn-note', text: 'Bu saat artık değiştirilemez. O saatte "Maçıma gir" düğmesine bas.' }), helpLink(next, refresh));
     return box;
   }
   const st = { rejected: 'reddedildi', expired: 'saati geçtiği için düştü', accepted: 'kabul edildi' };
@@ -644,6 +648,7 @@ function timeDealBox(next, refresh) {
     box.append(h('p', { class: 'tn-note', text: 'Teklif hakları kullanıldı ya da süre doldu.' }));
   }
   box.append(h('p', { class: 'tn-note', text: next.startsAt ? `Anlaşamazsanız eşleşmedeki saat geçerli: ${dealWhen(next.startsAt)}.` : '' }), err);
+  box.append(helpLink(next, refresh));
   return box;
 }
 
@@ -667,7 +672,7 @@ async function card() {
         : btn('Saati onayla', async () => { await api.confirmTime(next.matchId); card(); }, 'tn-btn'),
       btn('Maçıma gir', () => go(`mac-${next.matchId}`), 'tn-btn tn-primary tn-big'),
       next.timeDeal && next.phase === 'scheduled' ? timeDealBox(next, card) : '',
-      next.timeDeal?.agreed ? '' : btn('Saat değişikliği iste', async () => { await api.requestReschedule(next.matchId, 'Öğrenci saat değişikliği istedi'); nextBox.append(h('p', { class: 'tn-ok', text: 'İsteğin öğretmenine iletildi.' })); }, 'tn-btn tn-ghost'));
+      '');
   } else {
     const last = me.history.at(-1);
     nextBox.append(h('h2', { text: 'Sıradaki adım' }),

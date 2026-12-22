@@ -10,9 +10,9 @@
  *   /api/watch/:publicId   girişsiz izleyici → MatchObject (yalnız publicView)
  *   /api/...               geri kalan her şey → TournamentObject
  */
-import { TournamentObject } from './tournamentObject.js?v=2026-12-21.9';
-import { MatchObject } from './matchObject.js?v=2026-12-21.9';
-import { fail } from './http.js?v=2026-12-21.9';
+import { TournamentObject } from './tournamentObject.js?v=2026-12-21.10';
+import { MatchObject } from './matchObject.js?v=2026-12-21.10';
+import { fail } from './http.js?v=2026-12-21.10';
 
 export { TournamentObject, MatchObject };
 
