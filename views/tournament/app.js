@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.7';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.7';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.7';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.7';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.7';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.7';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.7';
-import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.7';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.7';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.8';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.8';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.8';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.8';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.8';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.8';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.8';
+import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.8';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.8';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -1499,9 +1499,36 @@ function teacherMatchActions(v, cmd, matchId, rs) {
       btn('Kararı kaydet', () => cmd('resolve', { winner: Number(winner.value), reason: reason.value, note: note.value.trim(), deadPoints: v.counting?.dead }), 'tn-btn tn-danger')) : null,
     v.phase !== 'finished' && !v.chatDisabled ? btn('Bu masanın sohbetini kapat', () => api.disableChat(matchId), 'tn-btn tn-ghost tn-small') : null,
     review,
+    v.moves.length ? btn('Bu oyunun SGF\'sini indir', async () => { const g = (await T.games({ match: matchId })).games[0]; if (g) saveText(g.sgf, g.file); }, 'tn-btn tn-ghost') : null,
     btn('Canlı masalara dön', () => go('ogretmen/canli'), 'tn-btn tn-ghost'),
   ];
   return out;
+}
+
+/** Metni dosya olarak indirir. */
+function saveText(text, name, type = 'application/x-go-sgf') {
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+/** Oyun kayıtları: tur başına toplu dosya ve masa başına tek SGF. */
+async function sgfSection() {
+  const box = h('section', { class: 'tn-card', id: 'tn-sgf' }, h('h2', { text: 'Oyun kayıtları (SGF)' }));
+  let games = [];
+  try { games = (await T.games()).games.filter(g => g.moves > 0 || g.result); } catch (e) { box.append(h('p', { class: 'tn-error', text: e.message })); return box; }
+  if (!games.length) { box.append(h('p', { class: 'tn-note', text: 'Henüz oynanmış oyun yok. Oyunlar başladıkça burada listelenir.' })); return box; }
+  const resTr = g => (g.result ? `${colorTr(g.result.winner)} kazandı (${reasonTr[g.result.reason] || g.result.reason})` : phaseTr[g.phase] || 'sürüyor');
+  box.append(h('p', { class: 'tn-note', text: 'Dosyalar öğrencilerin listedeki adlarını içerir; yalnız öğretmen indirebilir. Tur dosyası tüm oyunları tek SGF içinde toplar.' }));
+  for (const r of [...new Set(games.map(g => g.round))]) {
+    const list = games.filter(g => g.round === r);
+    box.append(h('div', { class: 'tn-row tn-between' }, h('h3', { text: `${r}. tur · ${list.length} oyun` }),
+      btn(`${r}. turun tümünü indir`, () => saveText(list.map(g => g.sgf).join(''), `turnuva-tur${r}-tum-oyunlar.sgf`), 'tn-btn tn-small')));
+    box.append(h('ul', { class: 'tn-sgflist' }, list.map(g => h('li', {},
+      h('span', { text: `Masa ${g.table} · ${g.black.name} – ${g.white.name} · ${resTr(g)}` }),
+      btn('SGF', () => saveText(g.sgf, g.file), 'tn-btn tn-small tn-ghost')))));
+  }
+  return box;
 }
 
 async function teacherResults(body) {
@@ -1516,7 +1543,8 @@ async function teacherResults(body) {
     h('div', { class: 'tn-scroll' }, h('table', { class: 'tn-table' },
       h('thead', {}, h('tr', {}, ['Sıra', 'Ad soyad', 'Şube', 'Puan', 'SOS', 'SODOS'].map(t => h('th', { text: t })))),
       h('tbody', {}, d.table.map(r => h('tr', {}, h('td', { text: r.shared ? `${r.rank}=` : String(r.rank) }), h('td', { text: r.name }), h('td', { text: r.section }), h('td', { text: String(r.points) }), h('td', { text: String(r.sos) }), h('td', { text: String(r.sodos) })))))),
-    d.status === 'final' ? csvBtn : null);
+    d.status === 'final' ? csvBtn : null,
+    await sgfSection());
 }
 
 route();

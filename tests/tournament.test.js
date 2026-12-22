@@ -878,6 +878,27 @@ test('Ortak saat teklifi: saati geçen teklif düşer, 30 dk kuralı, öğretmen
   assert.equal(TD.dealView(d, 'white', { now: later }).agreed.by, 'teacher');
 });
 
+const SG = await import('../core/tournament/sgf.js');
+test('SGF: başlık, hamleler, pas, sonuç ve kaçış', () => {
+  const rules = createTournamentConfig({ id: 't' }).rules;
+  const sgf = SG.toSgf({
+    moves: [{ color: 1, x: 2, y: 2 }, { color: 2, x: 6, y: 6 }, { color: 1, pass: true }, { color: 'white', x: 0, y: 8 }],
+    result: { winner: 2, reason: 'score', score: { black: 38, white: 46.5, margin: 8.5 } },
+    black: { name: 'Ayşe ]Yılmaz', section: '6-A' }, white: { name: 'Can Demir', section: '8-A' },
+    rules, round: 1, table: 3, date: TD.istToMs('2026-12-24', '19:34'),
+  });
+  assert.ok(sgf.startsWith('(;GM[1]FF[4]CA[UTF-8]'));
+  for (const p of ['SZ[9]', 'KM[3.5]', 'RU[Chinese]', 'RO[1]', 'DT[2026-12-24]', 'PB[Ayşe \\]Yılmaz]', 'BT[6-A]', 'PW[Can Demir]', 'TM[1200]', 'RE[W+8.5]']) assert.ok(sgf.includes(p), p);
+  assert.ok(sgf.trim().endsWith(';B[cc];W[gg];B[];W[ai])'));
+  assert.equal(SG.sgfResult({ winner: 1, reason: 'resign' }), 'B+R');
+  assert.equal(SG.sgfResult({ winner: 'white', reason: 'timeout' }), 'W+T');
+  assert.equal(SG.sgfResult({ winner: 1, reason: 'forfeit' }), 'B+F');
+  assert.equal(SG.sgfResult({ winner: 2, reason: 'referee' }), 'W+');
+  assert.equal(SG.sgfResult(null), null);
+  assert.ok(!SG.toSgf({ rules, round: 1, table: 1 }).includes('RE['));
+  assert.equal(SG.fileSlug('Şükrü Öğüt'), 'sukru-ogut');
+});
+
 await Promise.all(pending);
 console.log(`\nToplam: ${passed + failed}  ✓ ${passed}  ✗ ${failed}`);
 if (failed) process.exit(1);

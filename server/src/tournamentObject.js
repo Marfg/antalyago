@@ -13,17 +13,18 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.7';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.7';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.7';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.7';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.7';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.7';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.7';
-import { json, fail, readJson } from './http.js?v=2026-12-21.7';
-import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.7';
-import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.7';
-import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.7';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.8';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.8';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.8';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.8';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.8';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.8';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.8';
+import { json, fail, readJson } from './http.js?v=2026-12-21.8';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.8';
+import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.8';
+import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.8';
+import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.8';
 
 /** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
 const ALERT_TEXT = reason => {
@@ -764,6 +765,7 @@ export class TournamentObject extends DurableObject {
         return new Response('﻿' + standingsCsv(table, nameOf), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="turnuva-siralama.csv"', 'cache-control': 'no-store' } });
       }
       case 'GET audit': return json(this.t.audit);
+      case 'GET games': return this.games(new URL(request.url).searchParams, nameOf);
       default: return fail(404, 'NOT_FOUND');
     }
   }
@@ -816,6 +818,28 @@ export class TournamentObject extends DurableObject {
     }
     if (n) { this.audit('allowlistChecks', { rows: n }, now); await Promise.all([this.saveAllow(), this.saveCore()]); }
     return json({ ok: true, updated: n });
+  }
+
+  /** Oyun kayıtları (SGF). Yalnız öğretmen: listedeki gerçek adlar ve şubelerle. */
+  async games(q, nameOf) {
+    const only = q.get('match'), round = Number(q.get('round')) || null;
+    const ids = Object.keys(this.matches).filter(id => (only ? id === only : !round || this.matches[id].round === round));
+    if (only && !ids.length) return fail(404, 'NO_MATCH');
+    const who = id => ({ name: this.shownPlain.get(id) || this.reg.byId.get(id)?.nickname || '', section: this.reg.byId.get(id)?.section || '', nickname: this.reg.byId.get(id)?.nickname || '' });
+    const out = await Promise.all(ids.map(async id => {
+      const m = this.matches[id];
+      const res = await this.env.MATCH.get(this.env.MATCH.idFromName(id)).fetch('https://do/record').catch(() => null);
+      if (!res?.ok) return null;
+      const r = await res.json();
+      const black = who(m.blackId), white = who(m.whiteId);
+      return {
+        matchId: id, round: m.round, table: m.table, phase: r.phase, moves: r.moves.length, black, white,
+        result: r.result ? { winner: r.result.winner === 1 ? 'black' : 'white', reason: r.result.reason } : null,
+        file: `tur${m.round}-masa${m.table}-${fileSlug(black.name)}-${fileSlug(white.name)}.sgf`,
+        sgf: toSgf({ moves: r.moves, result: r.result, black, white, rules: this.cfg.rules, round: m.round, table: m.table, date: r.startedAt || r.scheduledAt }),
+      };
+    }));
+    return json({ games: out.filter(Boolean).sort((a, b) => a.round - b.round || a.table - b.table) });
   }
 
   /** Öğretmen tarayıcısının açtığı adlar: eşleşen rakibin kartında görünür. */

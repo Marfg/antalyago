@@ -536,6 +536,23 @@ await step('öğretmen gerekçeyle karar verir; sonuç karta ve sıralamaya yans
 });
 
 /** Bir turun kalan masalarını öğretmen kararıyla bitirir (kurgusal sonuç). */
+await step('SGF: oyun kaydı yalnız öğretmene, listedeki adlarla ve tüm hamlelerle iner', async () => {
+  assert.equal((await get('/api/teacher/games', { token: blackToken })).status, 403);
+  const all = (await get('/api/teacher/games?round=1', { token: teacher })).data.games;
+  assert.equal(all.length, 8);
+  const one = (await get(`/api/teacher/games?match=${matchId}`, { token: teacher })).data.games;
+  assert.equal(one.length, 1);
+  const g = one[0];
+  const view = (await get(`/api/match/${matchId}/view`, { token: teacher })).data;
+  assert.equal(g.moves, view.moves.length);
+  assert.equal((g.sgf.match(/;[BW]\[/g) || []).length, view.moves.length);
+  assert.match(g.sgf, /^\(;GM\[1\]FF\[4\]/);
+  assert.match(g.sgf, /RE\[[BW]\+/);
+  assert.ok(g.sgf.includes(`PB[${g.black.name}]`) && !g.black.name.includes('Kirpi'), 'listedeki ad');
+  assert.match(g.file, /^tur1-masa1-.+\.sgf$/);
+  assert.equal((await get('/api/teacher/games?match=yok', { token: teacher })).status, 404);
+});
+
 async function finishRound(roundNo) {
   const live = (await get('/api/teacher/live', { token: teacher })).data;
   for (const t of live.tables.filter(x => x.round === roundNo && x.summary?.phase !== 'finished')) {

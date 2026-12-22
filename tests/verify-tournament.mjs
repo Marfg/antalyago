@@ -538,6 +538,27 @@ await test('iki taraf onaylayınca sonuç karta ve öğretmene düşer', async (
   await shot(can.page, '6-kart-mesaj');
 });
 
+await test('öğretmen biten oyunun SGF\'sini maç ekranından ve Sonuçlar sekmesinden indirir', async () => {
+  const { page } = teacher;
+  const back = page.url();
+  const read = async d => fs.readFileSync(await d.path(), 'utf8');
+  const [d1] = await Promise.all([page.waitForEvent('download'), button(page, "Bu oyunun SGF'sini indir").click()]);
+  assert(/^tur1-masa\d+-.+\.sgf$/.test(d1.suggestedFilename()), `dosya adı: ${d1.suggestedFilename()}`);
+  const one = await read(d1);
+  assert(one.startsWith('(;GM[1]FF[4]') && /RE\[[BW]\+\d/.test(one), 'SGF başlığı ve sayım sonucu');
+  assert(one.includes(`PB[${table.black === CAN.name ? CAN.listName : table.black}]`) || one.includes(`PW[${table.white === CAN.name ? CAN.listName : table.white}]`), 'listedeki ad');
+  await page.goto(`${PAGE}#ogretmen/sonuclar`);
+  const box = page.locator('#tn-sgf');
+  await box.getByText(/1\. tur · 1 oyun/).waitFor();   // hamlesiz masa listelenmez
+  await box.locator('li', { hasText: /kazandı \(sayımla\)/ }).waitFor();
+  await shot(page, '7-sonuclar-sgf');
+  const [d2] = await Promise.all([page.waitForEvent('download'), button(page, '1. turun tümünü indir').click()]);
+  assert(d2.suggestedFilename() === 'turnuva-tur1-tum-oyunlar.sgf');
+  assert(((await read(d2)).match(/\(;GM\[1\]/g) || []).length === 1, 'tur dosyasında oynanan tek oyun');
+  await page.goto(back);
+  await page.getByRole('button', { name: 'Canlı masalara dön' }).waitFor();
+});
+
 await test('öğretmen çıkıp yeniden girince anahtarı parolayla açar; yanlış parola açmaz', async () => {
   const { page } = teacher;
   await page.getByRole('link', { name: 'Canlı masalara dön' }).or(page.getByRole('button', { name: 'Canlı masalara dön' })).click();

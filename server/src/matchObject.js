@@ -14,12 +14,12 @@
  * gönderir, geri sayım ekranda yapılır.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js?v=2026-12-21.7';
-import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-21.7';
-import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-21.7';
-import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-21.7';
-import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-21.7';
-import { json, fail } from './http.js?v=2026-12-21.7';
+import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js?v=2026-12-21.8';
+import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-21.8';
+import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-21.8';
+import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-21.8';
+import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-21.8';
+import { json, fail } from './http.js?v=2026-12-21.8';
 
 const REPORT_RETRY_MS = 10000;
 
@@ -53,6 +53,7 @@ export class MatchObject extends DurableObject {
     if (!this.match) return fail(404, 'NO_MATCH');
     // Yalnız turnuva nesnesinden gelir: Worker bu yolu dışarıya iletmez.
     if (path === '/reschedule' && request.method === 'POST') return this.reschedule(await request.json(), now);
+    if (path === '/record') { const m = this.match; return json({ phase: m.phase, moves: m.moves.map(({ color, x, y, pass }) => ({ color, x, y, pass: Boolean(pass) })), result: m.result, startedAt: m.startedAt, scheduledAt: m.scheduledAt }); }
 
     if (request.headers.get('Upgrade') === 'websocket') return this.upgrade(actor, request.headers.get('x-ws-protocol'));
     if (path === '/view') return json(this.viewFor(actor, now));
