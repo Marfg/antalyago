@@ -16,13 +16,13 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.2';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.2';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.2';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.2';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.2';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.2';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.2';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.3';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.3';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.3';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.3';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.3';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.3';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.3';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
