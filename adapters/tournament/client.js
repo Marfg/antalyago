@@ -117,6 +117,7 @@ export function createClient(base = apiBase()) {
       matchTime: (matchId, day, time) => post('/api/teacher/match-time', { matchId, day, time }),
       saveAllowlist: (entries, mode) => post('/api/teacher/allowlist', { entries, mode }),
       addNameChecks: entries => post('/api/teacher/allowlist-checks', { entries }),
+      shownNames: entries => post('/api/teacher/shown-names', { entries }),
       setRegistration: open => post('/api/teacher/registration', { open }),
       verify: (entryId, verified, active) => post('/api/teacher/verify', { entryId, verified, active }),
       resetPin: entryId => post('/api/teacher/reset-pin', { entryId }),

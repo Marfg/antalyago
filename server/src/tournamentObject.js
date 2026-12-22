@@ -13,17 +13,17 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.6';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.6';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.6';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.6';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.6';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.6';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.6';
-import { json, fail, readJson } from './http.js?v=2026-12-21.6';
-import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.6';
-import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.6';
-import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.6';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.7';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.7';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.7';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.7';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.7';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.7';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.7';
+import { json, fail, readJson } from './http.js?v=2026-12-21.7';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.7';
+import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.7';
+import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.7';
 
 /** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
 const ALERT_TEXT = reason => {
@@ -56,7 +56,11 @@ export class TournamentObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
-      const [core, creds, sessions, allow, notify, msgs] = await Promise.all(['core', 'creds', 'sessions', 'allowlist', 'notify', 'msgs'].map(k => ctx.storage.get(k)));
+      const [core, creds, sessions, allow, notify, msgs, shown] = await Promise.all(['core', 'creds', 'sessions', 'allowlist', 'notify', 'msgs', 'shown'].map(k => ctx.storage.get(k)));
+      // Rakibe gösterilen ad: öğretmen tarayıcısı açar ve gönderir; sunucu anahtarıyla şifreli saklanır, bellekte açık tutulur.
+      this.shown = shown || {};
+      this.shownPlain = new Map();
+      for (const [id, tok] of Object.entries(this.shown)) { const n = await openForServer(tok, this.pepper()).catch(() => null); if (n) this.shownPlain.set(id, n); }
       // Öğrenci ↔ öğretmen mesajları: oyuncu → ileti dizisi; okunma zamanları.
       this.msgs = msgs || { threads: {}, readT: {}, readP: {} };
       // Hakem çağrıları ve öğretmenin bildirim aldığı cihazlar.
@@ -97,6 +101,7 @@ export class TournamentObject extends DurableObject {
   }
   saveCreds() { return this.ctx.storage.put('creds', this.creds); }
   saveAllow() { return this.ctx.storage.put('allowlist', this.allow); }
+  saveShown() { return this.ctx.storage.put('shown', this.shown); }
   saveNotify() { return this.ctx.storage.put('notify', this.notify); }
   saveMsgs() { return this.ctx.storage.put('msgs', this.msgs); }
 
@@ -465,6 +470,8 @@ export class TournamentObject extends DurableObject {
       const item = {
         round: r.no, matchId: mt.id, table: mt.table, color,
         opponent: this.reg.byId.get(oppId)?.nickname || '',
+        opponentName: this.shownPlain.get(oppId) || null,
+        opponentSection: this.reg.byId.get(oppId)?.section || '',
         startsAt: info?.scheduledAt ?? null, slotLabel: info?.scheduledAt ? slotLabel(info.scheduledAt) : null,
         confirmed: Boolean(info?.confirmed?.[color]),
         phase: info?.summary?.phase || 'scheduled',
@@ -690,6 +697,7 @@ export class TournamentObject extends DurableObject {
       }
       case 'POST allowlist': return this.saveAllowlist(body, now);
       case 'POST allowlist-checks': return this.addNameChecks(body, now);
+      case 'POST shown-names': return this.saveShownNames(body, now);
       case 'POST registration': this.settings.registrationOpen = Boolean(body.open); this.audit('registration', { open: this.settings.registrationOpen }, now); await this.saveCore(); return json({ ok: true });
       case 'POST verify': {
         const e = this.reg.byId.get(body.entryId);
@@ -810,6 +818,20 @@ export class TournamentObject extends DurableObject {
     return json({ ok: true, updated: n });
   }
 
+  /** Öğretmen tarayıcısının açtığı adlar: eşleşen rakibin kartında görünür. */
+  async saveShownNames(body, now) {
+    const rows = Array.isArray(body?.entries) ? body.entries.slice(0, 2000) : [];
+    let n = 0;
+    for (const r of rows) {
+      const id = String(r?.id ?? ''), name = cleanNote(r?.name, 60);
+      if (!this.reg.byId.has(id) || name.length < 2 || isSealed(name) || this.shownPlain.get(id) === name) continue;
+      this.shown[id] = await sealForServer(name, this.pepper());
+      this.shownPlain.set(id, name); n++;
+    }
+    if (n) { this.audit('shownNames', { rows: n }, now); await Promise.all([this.saveShown(), this.saveCore()]); }
+    return json({ ok: true, updated: n });
+  }
+
   entriesView() {
     const all = [...this.reg.byId.values()];
     return {
@@ -822,6 +844,7 @@ export class TournamentObject extends DurableObject {
         const a = this.avail[e.id] || {};
         return {
           id: e.id, name: e.name, schoolNo: e.schoolNo, section: e.section, nickname: e.nickname, verified: e.verified, active: e.active, createdAt: e.createdAt,
+          shown: this.shownPlain.has(e.id),
           listName: this.allow[e.lookupKey]?.name || null,
           availability: Object.fromEntries(Object.entries(a).map(([r, x]) => [r, { count: x.slots.length, noneFit: x.noneFit, ranked: Boolean(x.ranked) }])),
           resetPending: Boolean(this.resetAllowed[e.id]),
