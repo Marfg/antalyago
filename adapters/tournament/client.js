@@ -98,6 +98,7 @@ export function createClient(base = apiBase()) {
     confirmTime: matchId => post('/api/confirm-time', { matchId }),
     proposeTime: (matchId, day, time) => post('/api/time-proposal', { matchId, day, time }),
     respondTime: (matchId, accept) => post('/api/time-response', { matchId, accept }),
+    gameSgf: matchId => post('/api/sgf', { matchId }),
 
     matchView: id => get(`/api/match/${id}/view`),
     command: (id, type, args = {}) => post(`/api/match/${id}/command`, { type, requestId: rid(), ...args }),

@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.8';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.8';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.8';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.8';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.8';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.8';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.8';
-import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.8';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.8';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.9';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.9';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.9';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.9';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.9';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.9';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.9';
+import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.9';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.9';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -703,10 +703,13 @@ async function card() {
     btn('✉️ Öğretmenine yaz', async () => { if (await messageDialog()) card(); }, 'tn-btn'));
   if (me.unreadMessages) api.readMessages().catch(() => {});
   const hist = h('section', { class: 'tn-card' }, h('h2', { text: 'Turlar' }),
-    me.history.length ? h('ol', { class: 'tn-history' }, me.history.map(x => h('li', {
-      text: x.bye ? `${x.round}. tur: bay, 1 puan` : x.unpaired ? `${x.round}. tur: eşleşme yok` :
+    me.history.length ? h('ol', { class: 'tn-history' }, me.history.map(x => h('li', {},
+      x.bye ? `${x.round}. tur: bay, 1 puan` : x.unpaired ? `${x.round}. tur: eşleşme yok` :
         `${x.round}. tur: ${colorTr(x.color)}, rakip ${x.opponent}${x.opponentName ? ` (${x.opponentName})` : ''}${x.result ? ` — ${x.result.won ? 'kazandın' : 'kaybettin'} (${reasonTr[x.result.reason] || x.result.reason})` : ` — ${phaseTr[x.phase] || ''}`}`,
-    }))) : h('p', { class: 'tn-note', text: 'Henüz oyun yok.' }));
+      x.result && x.result.reason !== 'forfeit' ? btn('SGF indir', async ev => {
+        try { const g = await api.gameSgf(x.matchId); saveText(g.sgf, g.file); } catch (e) { ev.target.after(h('span', { class: 'tn-error', text: ` ${e.message}` })); }
+      }, 'tn-btn tn-small tn-ghost tn-sgfbtn') : null))) : h('p', { class: 'tn-note', text: 'Henüz oyun yok.' }),
+    me.history.some(x => x.result && x.result.reason !== 'forfeit') ? h('p', { class: 'tn-note', text: 'Biten oyunlarını SGF olarak indirip bir Go programında inceleyebilirsin.' }) : null);
   screen(
     h('div', { class: 'tn-cardhead' },
       h('div', { class: 'tn-row' }, avatar(h, me.nickname, 'lg'),

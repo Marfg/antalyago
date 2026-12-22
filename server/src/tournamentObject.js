@@ -13,18 +13,18 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.8';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.8';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.8';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.8';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.8';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.8';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.8';
-import { json, fail, readJson } from './http.js?v=2026-12-21.8';
-import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.8';
-import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.8';
-import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.8';
-import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.8';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.9';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.9';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.9';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.9';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.9';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.9';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.9';
+import { json, fail, readJson } from './http.js?v=2026-12-21.9';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.9';
+import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.9';
+import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.9';
+import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.9';
 
 /** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
 const ALERT_TEXT = reason => {
@@ -215,6 +215,7 @@ export class TournamentObject extends DurableObject {
         if (p === '/api/messages/read' && m === 'POST') { this.msgs.readP[actor.playerId] = now; await this.saveMsgs(); return json({ ok: true }); }
         if (p === '/api/reschedule' && m === 'POST') return this.requestReschedule(actor.playerId, await readJson(request), now);
         if (p === '/api/confirm-time' && m === 'POST') return this.confirmTime(actor.playerId, await readJson(request));
+        if (p === '/api/sgf' && m === 'POST') return this.playerSgf(actor.playerId, await readJson(request));
         if (p === '/api/time-proposal' && m === 'POST') return this.timeProposal(actor.playerId, await readJson(request), now);
         if (p === '/api/time-response' && m === 'POST') return this.timeResponse(actor.playerId, await readJson(request), now);
         return fail(p.startsWith('/api/teacher/') ? 403 : 404, p.startsWith('/api/teacher/') ? 'FORBIDDEN' : 'NOT_FOUND');
@@ -825,21 +826,34 @@ export class TournamentObject extends DurableObject {
     const only = q.get('match'), round = Number(q.get('round')) || null;
     const ids = Object.keys(this.matches).filter(id => (only ? id === only : !round || this.matches[id].round === round));
     if (only && !ids.length) return fail(404, 'NO_MATCH');
-    const who = id => ({ name: this.shownPlain.get(id) || this.reg.byId.get(id)?.nickname || '', section: this.reg.byId.get(id)?.section || '', nickname: this.reg.byId.get(id)?.nickname || '' });
-    const out = await Promise.all(ids.map(async id => {
-      const m = this.matches[id];
-      const res = await this.env.MATCH.get(this.env.MATCH.idFromName(id)).fetch('https://do/record').catch(() => null);
-      if (!res?.ok) return null;
-      const r = await res.json();
-      const black = who(m.blackId), white = who(m.whiteId);
-      return {
-        matchId: id, round: m.round, table: m.table, phase: r.phase, moves: r.moves.length, black, white,
-        result: r.result ? { winner: r.result.winner === 1 ? 'black' : 'white', reason: r.result.reason } : null,
-        file: `tur${m.round}-masa${m.table}-${fileSlug(black.name)}-${fileSlug(white.name)}.sgf`,
-        sgf: toSgf({ moves: r.moves, result: r.result, black, white, rules: this.cfg.rules, round: m.round, table: m.table, date: r.startedAt || r.scheduledAt }),
-      };
-    }));
+    const out = await Promise.all(ids.map(id => this.gameRecord(id)));
     return json({ games: out.filter(Boolean).sort((a, b) => a.round - b.round || a.table - b.table) });
+  }
+
+  /** Tek oyunun kaydı ve SGF metni; adlar listedeki biçimiyle (yoksa takma ad). */
+  async gameRecord(id) {
+    const m = this.matches[id];
+    const who = pid => ({ name: this.shownPlain.get(pid) || this.reg.byId.get(pid)?.nickname || '', section: this.reg.byId.get(pid)?.section || '', nickname: this.reg.byId.get(pid)?.nickname || '' });
+    const res = await this.env.MATCH.get(this.env.MATCH.idFromName(id)).fetch('https://do/record').catch(() => null);
+    if (!res?.ok) return null;
+    const r = await res.json();
+    const black = who(m.blackId), white = who(m.whiteId);
+    return {
+      matchId: id, round: m.round, table: m.table, phase: r.phase, moves: r.moves.length, black, white,
+      result: r.result ? { winner: r.result.winner === 1 ? 'black' : 'white', reason: r.result.reason } : null,
+      file: `tur${m.round}-masa${m.table}-${fileSlug(black.name)}-${fileSlug(white.name)}.sgf`,
+      sgf: toSgf({ moves: r.moves, result: r.result, black, white, rules: this.cfg.rules, round: m.round, table: m.table, date: r.startedAt || r.scheduledAt }),
+    };
+  }
+
+  /** Öğrenci yalnız kendi, bitmiş oyununu indirir (oyun sürerken kayıt verilmez). */
+  async playerSgf(playerId, body) {
+    const m = this.matches[body?.matchId];
+    if (!m || (m.blackId !== playerId && m.whiteId !== playerId)) return fail(403, 'NOT_YOUR_MATCH');
+    if (!this.t.results.has(body.matchId)) return fail(409, 'NOT_FINISHED', { message: 'Oyun bitince indirebilirsin.' });
+    const g = await this.gameRecord(body.matchId);
+    if (!g) return fail(503, 'UNAVAILABLE', { message: 'Kayıt şu an alınamadı; biraz sonra tekrar dene.' });
+    return json({ file: g.file, sgf: g.sgf });
   }
 
   /** Öğretmen tarayıcısının açtığı adlar: eşleşen rakibin kartında görünür. */
