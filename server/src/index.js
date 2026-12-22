@@ -10,9 +10,9 @@
  *   /api/watch/:publicId   girişsiz izleyici → MatchObject (yalnız publicView)
  *   /api/...               geri kalan her şey → TournamentObject
  */
-import { TournamentObject } from './tournamentObject.js?v=2026-12-21.7';
-import { MatchObject } from './matchObject.js?v=2026-12-21.7';
-import { fail } from './http.js?v=2026-12-21.7';
+import { TournamentObject } from './tournamentObject.js?v=2026-12-21.8';
+import { MatchObject } from './matchObject.js?v=2026-12-21.8';
+import { fail } from './http.js?v=2026-12-21.8';
 
 export { TournamentObject, MatchObject };
 
@@ -68,7 +68,8 @@ async function route(request, env, url) {
   if (url.pathname.startsWith('/api/internal') || url.pathname.startsWith('/internal')) return fail(404, 'NOT_FOUND');
   const headers = new Headers(request.headers);
   headers.set('x-client-ip', ip);
-  return tournament.fetch(new Request(`https://do${url.pathname}`, { method: request.method, headers, body: request.method === 'GET' ? null : request.body }));
+  // Sorgu yalnız öğretmenin oyun kaydı listesinde kullanılır (?match= / ?round=).
+  return tournament.fetch(new Request(`https://do${url.pathname}${url.pathname === '/api/teacher/games' ? url.search : ''}`, { method: request.method, headers, body: request.method === 'GET' ? null : request.body }));
 }
 
 async function auth(tournament, token) {

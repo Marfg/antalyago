@@ -295,3 +295,5 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tn-deal { display: grid; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
 .tn-deal h3 { margin: 0; font-size: 1.05rem; }
 .tn-deal .tn-row .tn-input { flex: 1 1 100%; min-width: 0; }
+.tn-sgflist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.tn-sgflist li { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
