@@ -3,8 +3,8 @@
  *
  * Takma ad ("renk + hayvan") için avatar. Hayvan avatarın kendisi, renk
  * çerçevesi olur; böylece 256 takma ad 16 hayvan görseliyle ayrışır.
- * Görseller gelene kadar hayvan emojisi geçici yer tutucu olarak kullanılır;
- * görsel eklenince IMAGES'a dosya adı yazmak yeterli.
+ * Görseller assets/turnuva/avatar/ altında (256 px WebP). Görseli olmayan
+ * eski hayvanlarda (Şahin, Atmaca, Martı) emoji kullanılır.
  */
 
 export const COLOR_HEX = {
@@ -22,8 +22,13 @@ const EMOJI = {
   Şahin: '🦅', Atmaca: '🦅', Martı: '🕊️',
 };
 
-/** Hayvan adı → assets/turnuva/avatar/ altındaki görsel (gelince doldurulacak). */
-const IMAGES = {};
+/** Hayvan adı → assets/turnuva/avatar/ altındaki görsel. */
+const IMAGES = {
+  Kartal: 'kartal.webp', Turna: 'turna.webp', Tilki: 'tilki.webp', Kaplan: 'kaplan.webp', Yunus: 'yunus.webp',
+  Baykuş: 'baykus.webp', Ceylan: 'ceylan.webp', Panda: 'panda.webp', Kirpi: 'kirpi.webp', Kunduz: 'kunduz.webp',
+  Kaplumbağa: 'kaplumbaga.webp', Sincap: 'sincap.webp', Leylek: 'leylek.webp', Vaşak: 'vasak.webp',
+  Ahtapot: 'ahtapot.webp', Penguen: 'penguen.webp',
+};
 
 /** "Lacivert Kunduz" ya da "Lacivert Kunduz 2" → { color, animal }. */
 export function parseNick(nick = '') {
@@ -56,7 +61,7 @@ export function avatar(h, nick, size = 'md') {
   const { color, animal } = parseNick(nick);
   const ring = color ? COLOR_HEX[color] : 'var(--border)';
   const box = h('span', { class: `tn-avatar tn-avatar-${size}`, style: `--ring:${ring}`, role: 'img', 'aria-label': nick ? `${nick} avatarı` : 'avatar' });
-  if (animal && IMAGES[animal]) box.append(h('img', { src: `assets/turnuva/avatar/${IMAGES[animal]}`, alt: '' }));
+  if (animal && IMAGES[animal]) box.append(h('img', { src: `assets/turnuva/avatar/${IMAGES[animal]}`, alt: '', width: '256', height: '256', decoding: 'async' }));
   else box.textContent = animal ? EMOJI[animal] : '♟';
   return box;
 }

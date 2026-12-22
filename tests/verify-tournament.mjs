@@ -484,6 +484,9 @@ const passBoth = async () => {
 await test('oyuncu kartları avatarlı, sohbet tahtanın altında', async () => {
   for (const p of [black, white]) {
     assert(await p.locator('.tn-arena .tn-pcard .tn-avatar').count() === 2, 'iki oyuncu kartında avatar');
+    const imgs = p.locator('.tn-arena .tn-pcard .tn-avatar img');
+    assert(await imgs.count() === 2, 'avatarlar görselli');
+    assert(await imgs.evaluateAll(l => l.every(i => i.complete && i.naturalWidth === 256)), 'avatar görselleri yüklendi');
     const board = await p.locator('.tn-boardhost').boundingBox();
     const chat = await p.locator('.tn-chat').boundingBox();
     assert(chat.y > board.y + board.height - 1, 'sohbet tahtanın altında olmalı');
