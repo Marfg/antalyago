@@ -551,6 +551,14 @@ await step('SGF: oyun kaydı yalnız öğretmene, listedeki adlarla ve tüm haml
   assert.ok(g.sgf.includes(`PB[${g.black.name}]`) && !g.black.name.includes('Kirpi'), 'listedeki ad');
   assert.match(g.file, /^tur1-masa1-.+\.sgf$/);
   assert.equal((await get('/api/teacher/games?match=yok', { token: teacher })).status, 404);
+  // Öğrenci: yalnız kendi, bitmiş oyunu; aynı SGF.
+  const mineSgf = await post('/api/sgf', { matchId }, { token: blackToken });
+  assert.equal(mineSgf.status, 200, JSON.stringify(mineSgf.data));
+  assert.equal(mineSgf.data.sgf, g.sgf);
+  assert.equal(mineSgf.data.file, g.file);
+  assert.equal((await post('/api/sgf', { matchId }, { token: otherToken })).status, 403, 'başkasının oyunu');
+  const otherMatch = (await get('/api/me', { token: otherToken })).data.next.matchId;
+  assert.equal((await post('/api/sgf', { matchId: otherMatch }, { token: otherToken })).status, 409, 'oyun sürerken indirilemez');
 });
 
 async function finishRound(roundNo) {

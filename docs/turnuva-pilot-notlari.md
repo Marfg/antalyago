@@ -163,7 +163,7 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
 ## 7f. Oyun kayıtları (SGF) ve rakip adı (2026-12-22)
 
 - Kartta rakibin listedeki adı + şubesi görünür (kullanıcı kararı). Panel adları açıp `POST /api/teacher/shown-names` ile gönderir; sunucu `shown` anahtarında sunucu anahtarıyla şifreli tutar.
-- SGF: `GET /api/teacher/games` (`?round=` / `?match=`; Worker yalnız bu yol için sorguyu iletir). Sonuçlar sekmesinde tur başına toplu dosya ve masa başına SGF; öğretmen maç ekranında "Bu oyunun SGF'sini indir". Hamlesiz masalar listelenmez. Kod: `core/tournament/sgf.js`.
+- SGF: `GET /api/teacher/games` (`?round=` / `?match=`; Worker yalnız bu yol için sorguyu iletir). Sonuçlar sekmesinde tur başına toplu dosya ve masa başına SGF; öğretmen maç ekranında "Bu oyunun SGF'sini indir". Hamlesiz masalar listelenmez. Kod: `core/tournament/sgf.js`. Öğrenci kartındaki Turlar listesinden yalnız kendi **bitmiş** oyununu indirir (`POST /api/sgf`; hükmen oyunlarda düğme yok, oyun sürerken 409).
 
 ## 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
 Tavsiye niteliğinde değerlendirildi. Uygulananlar:

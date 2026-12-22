@@ -538,7 +538,7 @@ await test('iki taraf onaylayınca sonuç karta ve öğretmene düşer', async (
   await shot(can.page, '6-kart-mesaj');
 });
 
-await test('öğretmen biten oyunun SGF\'sini maç ekranından ve Sonuçlar sekmesinden indirir', async () => {
+await test('öğretmen biten oyunun SGF\'sini maç ekranından ve Sonuçlar sekmesinden, öğrenci kartından indirir', async () => {
   const { page } = teacher;
   const back = page.url();
   const read = async d => fs.readFileSync(await d.path(), 'utf8');
@@ -557,6 +557,12 @@ await test('öğretmen biten oyunun SGF\'sini maç ekranından ve Sonuçlar sekm
   assert(((await read(d2)).match(/\(;GM\[1\]/g) || []).length === 1, 'tur dosyasında oynanan tek oyun');
   await page.goto(back);
   await page.getByRole('button', { name: 'Canlı masalara dön' }).waitFor();
+  // Öğrenci kartı: biten oyunun SGF'si, öğretmeninkiyle aynı içerik.
+  await can.page.locator('.tn-history .tn-sgfbtn').waitFor();
+  await shot(can.page, '8-kart-sgf');
+  const [d3] = await Promise.all([can.page.waitForEvent('download'), can.page.locator('.tn-history .tn-sgfbtn').click()]);
+  assert(d3.suggestedFilename() === d1.suggestedFilename(), 'aynı dosya adı');
+  assert((await read(d3)) === one, 'öğrenci ve öğretmen SGF\'si aynı');
 });
 
 await test('öğretmen çıkıp yeniden girince anahtarı parolayla açar; yanlış parola açmaz', async () => {
