@@ -16,14 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.5';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.5';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.5';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.5';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.5';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.5';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.5';
-import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.5';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.6';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.6';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.6';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.6';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.6';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.6';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.6';
+import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.6';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.6';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -599,12 +600,59 @@ function login() {
 
 /* ── Katılımcı kartı ── */
 
+const dealWhen = ms => `${dateLabel(ms)} ${timeKey(ms)}`;
+const dayOption = day => { const ms = istToMs(day, '12:00'); return `${dayKey(ms)} · ${new Intl.DateTimeFormat('tr-TR', { ...tz, day: 'numeric', month: 'long' }).format(ms)}`; };
+
+/** Rakiple ortak maç saati: tek teklif hakkı, kabul edilince kilit. */
+function timeDealBox(next, refresh) {
+  const d = next.timeDeal;
+  const box = h('div', { class: `tn-deal${d.awaitingMe ? ' tn-notice' : ''}`, id: 'tn-deal' }, h('h3', { text: '🤝 Rakibinle ortak maç saati' }));
+  const err = errorBox();
+  if (d.agreed) {
+    box.append(h('p', { class: 'tn-ok', text: d.agreed.by === 'teacher' ? `Öğretmenin maç saatini belirledi: ${dealWhen(d.agreed.startsAt)}` : `Saatiniz kesinleşti: ${dealWhen(d.agreed.startsAt)}` }),
+      h('p', { class: 'tn-note', text: 'Bu saat artık değiştirilemez. O saatte "Maçıma gir" düğmesine bas.' }));
+    return box;
+  }
+  const st = { rejected: 'reddedildi', expired: 'saati geçtiği için düştü', accepted: 'kabul edildi' };
+  if (d.awaitingMe) {
+    box.append(h('p', { class: 'tn-big-text', role: 'status', text: `🔔 Rakibin ${dealWhen(d.theirs.startsAt)} saatini teklif etti` }),
+      h('div', { class: 'tn-row' },
+        btn('Kabul et', async () => {
+          if (!await confirmDialog(`${dealWhen(d.theirs.startsAt)} saatini kabul ediyor musun? Kabul edersen saat kesinleşir ve bir daha değiştirilemez.`, 'Kabul et')) return;
+          try { await api.respondTime(next.matchId, true); refresh(); } catch (e) { showError(err, e); }
+        }, 'tn-btn tn-primary'),
+        btn('Reddet', async () => {
+          if (!await confirmDialog(`Teklifi reddedersen sıra sana geçer: sen de tek bir saat teklif edebilirsin.${d.mine ? ' Senin teklif hakkın kullanıldı; anlaşamazsanız eşleşmedeki saat geçerli olur.' : ''}`, 'Reddet')) return;
+          try { await api.respondTime(next.matchId, false); refresh(); } catch (e) { showError(err, e); }
+        }, 'tn-btn tn-ghost')));
+  }
+  if (d.mine) box.append(h('p', { text: d.mine.status === 'pending' ? `Teklifin gönderildi: ${dealWhen(d.mine.startsAt)}. Rakibinin yanıtı bekleniyor.` : `Teklifin (${dealWhen(d.mine.startsAt)}) ${st[d.mine.status] || ''}.` }));
+  if (d.theirs && d.theirs.status !== 'pending') box.append(h('p', { text: `Rakibinin teklifi (${dealWhen(d.theirs.startsAt)}) ${st[d.theirs.status] || ''}.` }));
+  if (d.canPropose) {
+    const day = h('select', { class: 'tn-input', id: 'tn-deal-day', 'aria-label': 'Gün' }, d.days.map(x => h('option', { value: x, text: dayOption(x) })));
+    const time = h('input', { class: 'tn-input', id: 'tn-deal-time', type: 'time', min: d.window.from.replace('.', ':'), max: d.window.last.replace('.', ':'), step: 60, 'aria-label': 'Saat' });
+    box.append(
+      h('p', { class: 'tn-note', text: `Rakibinle anlaştığınız saati seç: ${d.days.map(x => dayKey(istToMs(x, '12:00'))).join(' ya da ')}, ${d.window.from}–${d.window.last} arası istediğin dakika (ör. 19.34). Tek teklif hakkın var; rakibin kabul ederse saat kesinleşir.` }),
+      h('div', { class: 'tn-row' }, day, time),
+      btn('Saat teklif et', async () => {
+        if (!time.value) return showError(err, new Error('Bir saat seç.'));
+        const ms = istToMs(day.value, time.value);
+        if (!await confirmDialog(`Rakibine ${ms ? dealWhen(ms) : time.value} saatini teklif ediyorsun. Teklif hakkın bir kez; gönderilsin mi?`, 'Gönder')) return;
+        try { await api.proposeTime(next.matchId, day.value, time.value); refresh(); } catch (e) { showError(err, e); }
+      }, 'tn-btn tn-primary'));
+  } else if (!d.awaitingMe && !(d.mine && d.mine.status === 'pending')) {
+    box.append(h('p', { class: 'tn-note', text: 'Teklif hakları kullanıldı ya da süre doldu.' }));
+  }
+  box.append(h('p', { class: 'tn-note', text: next.startsAt ? `Anlaşamazsanız eşleşmedeki saat geçerli: ${dealWhen(next.startsAt)}.` : '' }), err);
+  return box;
+}
+
 async function card() {
   if (session.read()?.role !== 'player') return go('giris');
   let me;
   try { me = await api.me(); } catch (e) { if (e.status === 401) return go('giris'); return screen(h('p', { class: 'tn-error', text: e.message })); }
   const next = me.next;
-  const nextBox = h('section', { class: 'tn-card tn-next' });
+  const nextBox = h('section', { class: `tn-card tn-next${next?.timeDeal?.awaitingMe ? ' tn-warn' : ''}` });
   if (me.status === 'final') {
     nextBox.append(h('h2', { text: 'Turnuva bitti' }), h('p', { text: `Sıralaman: ${me.final?.rank ?? '—'} · ${me.points} puan` }));
   } else if (next) {
@@ -614,10 +662,11 @@ async function card() {
       h('p', { class: 'tn-big-text', text: `${colorTr(next.color)} oynuyorsun` }),
       h('p', { text: `Rakibin: ${next.opponent}` }),
       h('p', { class: 'tn-note', text: next.slotLabel || '' }),
-      next.confirmed ? h('p', { class: 'tn-ok', text: 'Saati onayladın ✓' })
+      next.timeDeal?.agreed ? '' : next.confirmed ? h('p', { class: 'tn-ok', text: 'Saati onayladın ✓' })
         : btn('Saati onayla', async () => { await api.confirmTime(next.matchId); card(); }, 'tn-btn'),
       btn('Maçıma gir', () => go(`mac-${next.matchId}`), 'tn-btn tn-primary tn-big'),
-      btn('Saat değişikliği iste', async () => { await api.requestReschedule(next.matchId, 'Öğrenci saat değişikliği istedi'); nextBox.append(h('p', { class: 'tn-ok', text: 'İsteğin öğretmenine iletildi.' })); }, 'tn-btn tn-ghost'));
+      next.timeDeal && next.phase === 'scheduled' ? timeDealBox(next, card) : '',
+      next.timeDeal?.agreed ? '' : btn('Saat değişikliği iste', async () => { await api.requestReschedule(next.matchId, 'Öğrenci saat değişikliği istedi'); nextBox.append(h('p', { class: 'tn-ok', text: 'İsteğin öğretmenine iletildi.' })); }, 'tn-btn tn-ghost'));
   } else {
     const last = me.history.at(-1);
     nextBox.append(h('h2', { text: 'Sıradaki adım' }),
@@ -1370,7 +1419,7 @@ async function teacherLive(body) {
         const help = s?.referee?.requested && s.phase !== 'finished';
         return h('a', { class: `tn-card tn-tablecard${help ? ' tn-help' : ''}`, href: `#mac-${t.matchId}` },
           h('b', { text: `Masa ${t.table} · ${t.black} – ${t.white}` }),
-          h('span', { class: 'tn-note', text: `${phaseTr[s?.phase || 'scheduled']} · ${t.slotLabel}${help ? ' · yardım istiyor' : ''}${s?.noShow && s.phase !== 'finished' ? ` · gelmeyen: ${s.noShow.missing.map(colorTr).join(', ')}` : ''}` }),
+          h('span', { class: 'tn-note', text: `${phaseTr[s?.phase || 'scheduled']} · ${t.slotLabel}${t.deal?.agreed ? (t.deal.agreed === 'teacher' ? ' · saati öğretmen atadı' : ' · 🤝 oyuncular anlaştı') : t.deal?.pending ? ' · saat teklifi bekliyor' : ''}${help ? ' · yardım istiyor' : ''}${s?.noShow && s.phase !== 'finished' ? ` · gelmeyen: ${s.noShow.missing.map(colorTr).join(', ')}` : ''}` }),
           s ? h('span', { text: s.result ? `${colorTr(s.result.winner)} kazandı (${reasonTr[s.result.reason] || ''})` : `Siyah ${fmtClock(s.clock.black)} · Beyaz ${fmtClock(s.clock.white)}${s.lastMove ? ` · son ${s.lastMove.pass ? 'pas' : coordName(s.lastMove.x, s.lastMove.y)}` : ''}` }) : null);
       }),
       d.unpaired.length ? h('p', { class: 'tn-note', text: `Eşleşemeyen: ${d.unpaired.map(u => u.name).join(', ')}` }) : null,
@@ -1387,6 +1436,20 @@ async function teacherLive(body) {
   await paint();
   const t = setInterval(() => paint().catch(() => {}), 5000);
   disposers.push(() => clearInterval(t));
+}
+
+/** Öğretmen başlamamış masanın saatini atar; oyuncuların teklifinden bağımsız ve kesindir. */
+function teacherTimeBox(v, matchId) {
+  const day = h('input', { class: 'tn-input', id: 'tn-mt-day', type: 'date', value: istDay(v.scheduledAt), 'aria-label': 'Gün' });
+  const time = h('input', { class: 'tn-input', id: 'tn-mt-time', type: 'time', value: timeKey(v.scheduledAt).replace('.', ':'), step: 60, 'aria-label': 'Saat' });
+  const err = errorBox();
+  const done = h('p', { class: 'tn-ok', role: 'status' });
+  return h('section', { class: 'tn-card' }, h('h2', { text: 'Maç saatini ata' }),
+    h('p', { class: 'tn-note', text: 'Oyuncular anlaşamadıysa saati buradan belirleyin. Atanan saat kesindir; oyuncuların kartında görünür.' }),
+    h('div', { class: 'tn-row' }, day, time),
+    btn('Saati kaydet', async () => {
+      try { const r = await T.matchTime(matchId, day.value, time.value); done.textContent = `Yeni saat: ${r.slotLabel}`; } catch (e) { showError(err, e); }
+    }, 'tn-btn'), done, err);
 }
 
 /** Öğretmenin maç ekranındaki eylemleri: yerel geri gitme, duraklatma, karar. */
@@ -1414,6 +1477,7 @@ function teacherMatchActions(v, cmd, matchId, rs) {
   const out = [
     v.referee?.requested ? h('p', { class: 'tn-error', text: `Yardım istendi: ${v.referee.reasons.map(helpTr).join(', ')}` }) : null,
     v.noShow ? h('p', { class: 'tn-error', text: `Gelmeyen: ${v.noShow.missing.map(colorTr).join(', ')}` }) : null,
+    v.phase === 'scheduled' ? teacherTimeBox(v, matchId) : null,
     v.phase === 'playing' ? btn(v.paused ? 'Devam ettir' : 'Teknik nedenle duraklat', () => cmd(v.paused ? 'resume' : 'pause'), 'tn-btn') : null,
     v.phase === 'counting' || v.phase === 'review' ? btn('Oyuna devam ettir', async () => {
       if (await confirmDialog('Sayım iptal edilip oyuncular kaldıkları yerden oynamaya devam etsin mi?', 'Oyuna devam ettir')) cmd('resumeGame', { note: 'öğretmen oyuna döndürdü' });

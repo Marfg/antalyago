@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { totpAt } from '../src/crypto.js';
 import { makeSubscriber, verifyVapid, startReceiver } from './push-receiver.mjs';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js';
 import { seal, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, isSealed } from '../../core/tournament/seal.js';
 
 const API = process.env.API || 'http://127.0.0.1:8787';
@@ -528,12 +529,69 @@ async function finishRound(roundNo) {
   assert.equal(c.status, 200, JSON.stringify(c.data));
 }
 
-await step('1. tur kapanır; 2–5. turlar taslak → yayın → sonuç → kapanış', async () => {
+async function timeDealChecks(roundNo, base) {
+  const day1 = istDay(base), day2 = istDay(base + 86400000);
+  const seats = {};
+  for (const st of students) {
+    const tok = tokens.get(st.schoolNo);
+    const me = (await get('/api/me', { token: tok })).data;
+    if (me.next?.round === roundNo && me.next.table <= 2) seats[`${me.next.table}${me.next.color}`] = { tok, next: me.next };
+  }
+  const B = seats['1black'], W = seats['1white'];
+  assert.ok(B && W && seats['2black'], 'masa 1 ve 2 oyuncuları');
+  const id = B.next.matchId;
+  assert.equal(B.next.timeDeal.canPropose, true);
+  assert.deepEqual(B.next.timeDeal.days.slice(0, 2), [day1, day2]);
+  const prop = (who, day, time) => post('/api/time-proposal', { matchId: id, day, time }, { token: who.tok });
+  const resp = (who, accept) => post('/api/time-response', { matchId: id, accept }, { token: who.tok });
+  assert.equal((await prop(B, day1, '17:30')).data.reason, 'OUT_OF_WINDOW');
+  assert.equal((await prop(B, istDay(base + 5 * 86400000), '19:00')).status, 409, 'turun günü dışında');
+  assert.equal((await post('/api/time-proposal', { matchId: id, day: day1, time: '19:34' }, { token: seats['2black'].tok })).status, 403, 'başkasının maçı');
+  const p1 = await prop(B, day1, '19:34');
+  assert.equal(p1.status, 200, JSON.stringify(p1.data));
+  assert.equal(p1.data.card.next.timeDeal.mine.status, 'pending');
+  assert.equal((await prop(B, day1, '19:40')).status, 409, 'ikinci teklif yok');
+  const wv = (await get('/api/me', { token: W.tok })).data.next.timeDeal;
+  assert.equal(wv.awaitingMe, true);
+  assert.equal(wv.theirs.startsAt, istToMs(day1, '19:34'));
+  assert.equal((await resp(B, true)).status, 409, 'kendi teklifini kabul edemez');
+  assert.equal((await resp(W, false)).status, 200);
+  const live1 = (await get('/api/teacher/live', { token: teacher })).data.tables.find(t => t.matchId === id);
+  assert.equal(live1.deal.agreed, null);
+  const p2 = await prop(W, day2, '20:45');
+  assert.equal(p2.status, 200, JSON.stringify(p2.data));
+  const ok = await resp(B, true);
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  const agreedAt = istToMs(day2, '20:45');
+  assert.equal(ok.data.card.next.startsAt, agreedAt);
+  assert.equal(ok.data.card.next.timeDeal.agreed.by, 'players');
+  assert.equal((await prop(W, day2, '20:00')).status, 409, 'kilitli');
+  assert.equal((await resp(W, true)).status, 409, 'kilitli');
+  const view = (await get(`/api/match/${id}/view`, { token: W.tok })).data;
+  assert.equal(view.scheduledAt, agreedAt, 'masa yeni saate kaydı');
+  assert.match(view.slotLabel, /20\.45/);
+  const live2 = (await get('/api/teacher/live', { token: teacher })).data.tables.find(t => t.matchId === id);
+  assert.equal(live2.deal.agreed, 'players');
+  assert.equal(live2.scheduledAt, agreedAt);
+  // Öğretmen ataması: 2. masa, anlaşma olmadan.
+  const id2 = seats['2black'].next.matchId;
+  assert.equal((await post('/api/teacher/match-time', { matchId: id2, day: day1, time: '20:10' }, { token: seats['2black'].tok })).status, 403);
+  const tm = await post('/api/teacher/match-time', { matchId: id2, day: day1, time: '20:10' }, { token: teacher });
+  assert.equal(tm.status, 200, JSON.stringify(tm.data));
+  const c2 = (await get('/api/me', { token: seats['2black'].tok })).data.next;
+  assert.equal(c2.startsAt, istToMs(day1, '20:10'));
+  assert.equal(c2.timeDeal.agreed.by, 'teacher');
+  assert.equal(c2.timeDeal.canPropose, false);
+}
+
+await step('1. tur kapanır; 2–5. turlar taslak → yayın → sonuç → kapanış (3. turda ortak saat teklifi)', async () => {
   await finishRound(1);
   for (let r = 2; r <= 5; r++) {
+    let base = 0;
     if (r >= 3) {
       // Her tur 2 gün: öğretmen turdan sonra günleri açar, öğrenciler kartından 3 saat işaretler.
-      const base = Date.now() + 86400000 * r;
+      // 3. tur: oyun aralığında (18.00) başlayan gerçek günler; ortak saat teklifi bu turda sınanır.
+      base = r === 3 ? istToMs(istDay(Date.now() + 86400000 * 2), '18:00') : Date.now() + 86400000 * r;
       const s = await post('/api/teacher/slots', { round: r, startsAt: [base, base + 3600000, base + 7200000, base + 86400000] }, { token: teacher });
       assert.equal(s.status, 200);
       const ids = s.data.slots.map(x => x.id);
@@ -547,6 +605,7 @@ await step('1. tur kapanır; 2–5. turlar taslak → yayın → sonuç → kapa
     assert.equal(d.status, 200, JSON.stringify(d.data));
     assert.equal(d.data.round.pairs.length, 8, `tur ${r}: ${JSON.stringify(d.data.round.reasons)}`);
     assert.equal((await post('/api/teacher/publish', { round: r, draftVersion: d.data.round.draftVersion }, { token: teacher })).status, 200);
+    if (r === 3) await timeDealChecks(3, base);
     await finishRound(r);
   }
 });

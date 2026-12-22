@@ -833,6 +833,51 @@ test('Web Push: abonelik silinmişse (410) "gone" döner', async () => {
   assert.deepEqual([r.ok, r.gone], [false, true]);
 });
 
+const TD = await import('../core/tournament/timeDeal.js');
+test('Ortak saat teklifi: tek hak, red sırası rakibe geçer, kabul kilitler', () => {
+  const rules = createTournamentConfig({ id: 't' }).rules;
+  const days = ['2026-12-24', '2026-12-25'];
+  const now = TD.istToMs('2026-12-23', '10:00');
+  const ctx = { days, rules, now };
+  assert.equal(TD.istDay(TD.istToMs('2026-12-24', '23:30')), '2026-12-24');
+  assert.equal(TD.istMinutes(TD.istToMs('2026-12-24', '19:34')), 19 * 60 + 34);
+  assert.deepEqual(TD.allowedDays([{ startsAt: TD.istToMs('2026-12-25', '18:00') }, { startsAt: TD.istToMs('2026-12-24', '21:00') }]), days);
+  const d = TD.emptyDeal();
+  assert.equal(TD.propose(d, 'black', TD.istToMs('2026-12-26', '19:00'), ctx).code, 'BAD_DAY');
+  assert.equal(TD.propose(d, 'black', TD.istToMs('2026-12-24', '17:59'), ctx).code, 'OUT_OF_WINDOW');
+  assert.equal(TD.propose(d, 'black', TD.istToMs('2026-12-24', '21:01'), ctx).code, 'OUT_OF_WINDOW');
+  assert.equal(TD.propose(d, 'black', TD.istToMs('2026-12-24', '19:34') + 1000, ctx).code, 'BAD_TIME');
+  assert.equal(TD.propose(d, 'black', TD.istToMs('2026-12-24', '19:34'), { ...ctx, open: false }).code, 'CLOSED');
+  assert.ok(TD.propose(d, 'black', TD.istToMs('2026-12-24', '19:34'), ctx).ok);
+  assert.equal(TD.propose(d, 'white', TD.istToMs('2026-12-24', '20:00'), ctx).code, 'PENDING');
+  assert.equal(TD.respond(d, 'black', true, ctx).code, 'OWN_PROPOSAL');
+  assert.equal(TD.dealView(d, 'white', ctx).awaitingMe, true);
+  assert.ok(TD.respond(d, 'white', false, ctx).ok);
+  assert.equal(TD.propose(d, 'black', TD.istToMs('2026-12-24', '20:00'), ctx).code, 'USED');
+  assert.equal(TD.dealView(d, 'white', ctx).canPropose, true);
+  assert.ok(TD.propose(d, 'white', TD.istToMs('2026-12-25', '20:45'), ctx).ok);
+  const r = TD.respond(d, 'black', true, ctx);
+  assert.ok(r.ok && r.accepted && r.startsAt === TD.istToMs('2026-12-25', '20:45'));
+  assert.equal(d.agreed.startsAt, TD.istToMs('2026-12-25', '20:45'));
+  assert.equal(TD.respond(d, 'white', true, ctx).code, 'LOCKED');
+  assert.equal(TD.propose(d, 'white', TD.istToMs('2026-12-25', '20:00'), ctx).code, 'LOCKED');
+  const v = TD.dealView(d, 'black', ctx);
+  assert.equal(v.canPropose, false); assert.equal(v.agreed.by, 'players');
+});
+test('Ortak saat teklifi: saati geçen teklif düşer, 30 dk kuralı, öğretmen ataması', () => {
+  const rules = createTournamentConfig({ id: 't' }).rules;
+  const days = ['2026-12-24'];
+  const d = TD.emptyDeal();
+  const now = TD.istToMs('2026-12-24', '18:00');
+  assert.equal(TD.propose(d, 'black', TD.istToMs('2026-12-24', '18:20'), { days, rules, now }).code, 'TOO_SOON');
+  assert.ok(TD.propose(d, 'black', TD.istToMs('2026-12-24', '18:30'), { days, rules, now }).ok);
+  const later = TD.istToMs('2026-12-24', '18:31');
+  assert.equal(TD.respond(d, 'white', true, { now: later }).code, 'NO_PENDING');
+  assert.equal(d.proposals[0].status, 'expired');
+  TD.teacherSet(d, TD.istToMs('2026-12-24', '20:10'), later);
+  assert.equal(TD.dealView(d, 'white', { now: later }).agreed.by, 'teacher');
+});
+
 await Promise.all(pending);
 console.log(`\nToplam: ${passed + failed}  ✓ ${passed}  ✗ ${failed}`);
 if (failed) process.exit(1);

@@ -96,6 +96,8 @@ export function createClient(base = apiBase()) {
     readMessages: () => post('/api/messages/read', {}),
     requestReschedule: (matchId, note) => post('/api/reschedule', { matchId, note }),
     confirmTime: matchId => post('/api/confirm-time', { matchId }),
+    proposeTime: (matchId, day, time) => post('/api/time-proposal', { matchId, day, time }),
+    respondTime: (matchId, accept) => post('/api/time-response', { matchId, accept }),
 
     matchView: id => get(`/api/match/${id}/view`),
     command: (id, type, args = {}) => post(`/api/match/${id}/command`, { type, requestId: rid(), ...args }),
@@ -112,6 +114,7 @@ export function createClient(base = apiBase()) {
       messages: () => get('/api/teacher/messages'),
       reply: (playerId, text) => post('/api/teacher/messages-reply', { playerId, text }),
       readThread: playerId => post('/api/teacher/messages-read', { playerId }),
+      matchTime: (matchId, day, time) => post('/api/teacher/match-time', { matchId, day, time }),
       saveAllowlist: (entries, mode) => post('/api/teacher/allowlist', { entries, mode }),
       addNameChecks: entries => post('/api/teacher/allowlist-checks', { entries }),
       setRegistration: open => post('/api/teacher/registration', { open }),
