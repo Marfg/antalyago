@@ -13,15 +13,16 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.3';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.3';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.3';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.3';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.3';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.3';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.3';
-import { json, fail, readJson } from './http.js?v=2026-12-21.3';
-import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.3';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.4';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.4';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.4';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.4';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.4';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.4';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.4';
+import { json, fail, readJson } from './http.js?v=2026-12-21.4';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.4';
+import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.4';
 
 /** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
 const ALERT_TEXT = reason => {
@@ -44,6 +45,8 @@ const BUSY = { message: 'Bu bağlantıdan çok fazla deneme yapıldı. 10 dakika
 /** Bekleme süresini insan diliyle verir: "45 saniye", "3 dakika". */
 const waitTr = sec => (sec < 60 ? `${sec} saniye` : `${Math.ceil(sec / 60)} dakika`);
 const ACCOUNT_FREE_FAILS = 5;
+// Öğrenci mesajı: 15 sn'de bir, günde en çok 20; kişi başı son 50 ileti saklanır.
+const MSG_GAP_MS = 15_000, MSG_DAY = 20, MSG_KEEP = 50;
 
 const fmt = new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const slotLabel = ms => fmt.format(new Date(ms)).replace(/:/, '.');
@@ -52,7 +55,9 @@ export class TournamentObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
-      const [core, creds, sessions, allow, notify] = await Promise.all([ctx.storage.get('core'), ctx.storage.get('creds'), ctx.storage.get('sessions'), ctx.storage.get('allowlist'), ctx.storage.get('notify')]);
+      const [core, creds, sessions, allow, notify, msgs] = await Promise.all(['core', 'creds', 'sessions', 'allowlist', 'notify', 'msgs'].map(k => ctx.storage.get(k)));
+      // Öğrenci ↔ öğretmen mesajları: oyuncu → ileti dizisi; okunma zamanları.
+      this.msgs = msgs || { threads: {}, readT: {}, readP: {} };
       // Hakem çağrıları ve öğretmenin bildirim aldığı cihazlar.
       this.notify = notify || { alerts: [], seen: {}, subs: [] };
       this.loadCore(core);
@@ -92,6 +97,42 @@ export class TournamentObject extends DurableObject {
   saveCreds() { return this.ctx.storage.put('creds', this.creds); }
   saveAllow() { return this.ctx.storage.put('allowlist', this.allow); }
   saveNotify() { return this.ctx.storage.put('notify', this.notify); }
+  saveMsgs() { return this.ctx.storage.put('msgs', this.msgs); }
+
+  unreadForTeacher() {
+    let n = 0;
+    for (const [pid, th] of Object.entries(this.msgs.threads)) n += th.filter(x => x.from === 'player' && x.at > (this.msgs.readT[pid] || 0)).length;
+    return n;
+  }
+  unreadForPlayer(pid) { return (this.msgs.threads[pid] || []).filter(x => x.from === 'teacher' && x.at > (this.msgs.readP[pid] || 0)).length; }
+
+  playerMessages(pid) {
+    return { kinds: MSG_KINDS, thread: (this.msgs.threads[pid] || []).slice(-30).map(({ id, at, from, kindText, note, text, table, round }) => ({ id, at, from, kindText, note, text, table, round })), unread: this.unreadForPlayer(pid) };
+  }
+
+  /** Öğrenci hakeme yazar. Maç içinden yazılırsa masa ve tur eklenir. */
+  async sendMessage(pid, body, now) {
+    const v = validateMessage(body);
+    if (!v.ok) return fail(400, v.code, { message: v.message });
+    let where = {};
+    if (body?.matchId) {
+      const m = this.matches[body.matchId];
+      if (!m || (m.blackId !== pid && m.whiteId !== pid)) return fail(403, 'NOT_YOUR_MATCH');
+      where = { matchId: body.matchId, table: m.table, round: m.round };
+    }
+    const th = this.msgs.threads[pid] || [];
+    const mine = th.filter(x => x.from === 'player');
+    if (mine.length && now - mine.at(-1).at < MSG_GAP_MS) return fail(429, 'TOO_FAST', { message: 'Mesajın gitti. Yeni bir mesaj için birkaç saniye bekle.' });
+    if (mine.filter(x => now - x.at < 86_400_000).length >= MSG_DAY) return fail(429, 'TOO_MANY', { message: 'Bugün çok mesaj gönderdin. Öğretmenin yanıtlayınca yeniden yazabilirsin.' });
+    const item = { id: randomHex(6), at: now, from: 'player', kind: v.kind.id, kindText: v.kind.text, note: v.note, ...where };
+    this.msgs.threads[pid] = [...th, item].slice(-MSG_KEEP);
+    await this.saveMsgs();
+    // Bildirimde ad ve not yok: yalnız masa ve sorun türü. Not panelde okunur.
+    const head = where.table ? `${where.table}. masa · ${where.round}. tur` : 'Maç dışı';
+    if (where.matchId) this.notify.msgAt = { ...(this.notify.msgAt || {}), [where.matchId]: now };
+    this.ctx.waitUntil(this.pushAll({ title: `✉️ Mesaj · ${head}`, body: `${v.kind.text}${v.note ? ' (not var)' : ''}`, url: '/turnuva.html#ogretmen/mesajlar', tag: `mesaj-${pid}` }));
+    return json({ ok: true, message: { id: item.id, at: item.at } });
+  }
 
   vapid() {
     try { const j = JSON.parse(this.env.VAPID_JWK || 'null'); return j?.d && j?.x && j?.y ? j : null; } catch { return null; }
@@ -111,6 +152,8 @@ export class TournamentObject extends DurableObject {
     this.notify.alerts = [...this.notify.alerts, ...fresh].slice(-100);
     await this.saveNotify();
     const last = fresh.at(-1);
+    // Öğrenci aynı masadan az önce mesaj yazdıysa (mesaj hakemi de çağırır) ikinci bildirim gönderilmez.
+    if (last.reason.startsWith('HELP_') && now - (this.notify.msgAt?.[last.matchId] || 0) < 60_000) return;
     this.ctx.waitUntil(this.pushAll({
       title: `🔔 ${last.table}. masa · ${last.round}. tur`, body: last.text,
       url: `/turnuva.html#mac-${last.matchId}`, tag: `masa-${last.table}`,
@@ -160,6 +203,9 @@ export class TournamentObject extends DurableObject {
         if (p === '/api/me') return json(this.card(actor.playerId, now));
         if (p === '/api/availability' && m === 'POST') return this.saveAvailability(actor.playerId, await readJson(request), now);
         if (p === '/api/avatar' && m === 'POST') return this.changeAvatar(actor.playerId, await readJson(request), now);
+        if (p === '/api/messages' && m === 'GET') return json(this.playerMessages(actor.playerId));
+        if (p === '/api/messages' && m === 'POST') return this.sendMessage(actor.playerId, await readJson(request), now);
+        if (p === '/api/messages/read' && m === 'POST') { this.msgs.readP[actor.playerId] = now; await this.saveMsgs(); return json({ ok: true }); }
         if (p === '/api/reschedule' && m === 'POST') return this.requestReschedule(actor.playerId, await readJson(request), now);
         if (p === '/api/confirm-time' && m === 'POST') return this.confirmTime(actor.playerId, await readJson(request));
         return fail(p.startsWith('/api/teacher/') ? 403 : 404, p.startsWith('/api/teacher/') ? 'FORBIDDEN' : 'NOT_FOUND');
@@ -429,7 +475,7 @@ export class TournamentObject extends DurableObject {
     const canEdit = r => !this.t.rounds.some(x => x.no === r && x.status !== 'draft');
     return {
       // Ad sunucuda şifreli; öğrencinin kendi adı yalnız kendi tarayıcısında durur.
-      section: e.section, nickname: e.nickname, avatarEditable: !this.t.rulesLocked,
+      section: e.section, nickname: e.nickname, avatarEditable: !this.t.rulesLocked, unreadMessages: this.unreadForPlayer(playerId),
       round: { current: rounds.length ? roundNo : 0, total: this.cfg.rules.rounds },
       points: st?.points ?? 0,
       // Saati açılmış her tur listelenir; öğrenci yeni turun saatlerini kartından seçer.
@@ -525,7 +571,33 @@ export class TournamentObject extends DurableObject {
       case 'GET alerts': {
         const open = Object.values(this.matches).filter(x => x.summary?.referee?.requested && x.summary.phase !== 'finished')
           .map(x => ({ matchId: x.summary.matchId, round: x.summary.round, table: x.summary.table }));
-        return json({ alerts: this.notify.alerts.slice(-30), open, devices: this.notify.subs.length, push: Boolean(this.vapid()) });
+        return json({ alerts: this.notify.alerts.slice(-30), open, devices: this.notify.subs.length, push: Boolean(this.vapid()), unreadMessages: this.unreadForTeacher() });
+      }
+      case 'GET messages': {
+        const threads = Object.entries(this.msgs.threads).map(([pid, th]) => ({
+          playerId: pid, ...nameOf(pid), last: th.at(-1)?.at || 0,
+          unread: th.filter(x => x.from === 'player' && x.at > (this.msgs.readT[pid] || 0)).length,
+          items: th.slice(-30),
+        })).sort((a, b) => b.last - a.last);
+        return json({ threads, presets: REPLY_PRESETS });
+      }
+      case 'POST messages-reply': {
+        const pid = String(body?.playerId || '');
+        if (!this.reg.byId.has(pid)) return fail(404, 'NO_PLAYER');
+        const text = cleanNote(body?.text);
+        if (!text) return fail(400, 'EMPTY', { message: 'Yanıt boş olamaz.' });
+        const item = { id: randomHex(6), at: now, from: 'teacher', text };
+        this.msgs.threads[pid] = [...(this.msgs.threads[pid] || []), item].slice(-MSG_KEEP);
+        this.msgs.readT[pid] = now;
+        await this.saveMsgs();
+        return json({ ok: true });
+      }
+      case 'POST messages-read': {
+        const pid = String(body?.playerId || '');
+        if (!this.msgs.threads[pid]) return fail(404, 'NO_THREAD');
+        this.msgs.readT[pid] = now;
+        await this.saveMsgs();
+        return json({ ok: true, unreadMessages: this.unreadForTeacher() });
       }
       case 'GET push-key': return json({ publicKey: vapidPublicKey(this.vapid()) });
       case 'POST push-subscribe': {

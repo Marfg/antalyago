@@ -423,15 +423,25 @@ await test('öğretmenin maç ekranında gerçek ad ve şube görünür', async 
   assert(await page.locator('.tn-chat:not([hidden])').count() === 0, 'öğretmen sohbet panelini görmemeli');
 });
 
-await test('oyuncu hakem çağırınca öğretmen panelinde kırmızı şerit çıkar; bildirim ayar kartı görünür', async () => {
+await test('oyuncu hakem çağırınca sorunu seçip yazar; öğretmen panelinde kırmızı şerit çıkar; bildirim ayar kartı görünür', async () => {
   const { page } = teacher;
   assert(!(await page.locator('.tn-alertbar').isVisible()), 'çağrı yokken şerit görünmez');
   await button(black, 'Hakem çağır').first().click();
-  await black.getByRole('button', { name: 'Hakem çağrıldı' }).first().waitFor();
+  const dlg = black.locator('dialog.tn-msgdialog');
+  await dlg.getByRole('heading', { name: 'Hakeme yaz' }).waitFor();
+  await dlg.getByRole('button', { name: 'Gönder' }).click();
+  await dlg.getByText('Sorunun türünü seç.').waitFor();
+  await dlg.getByRole('radio', { name: 'Kural sorusu' }).click();
+  await dlg.getByRole('textbox', { name: 'Kısa not' }).fill('Ko kuralını tam anlamadım');
+  await shot(black, '5-hakeme-yaz');
+  await dlg.getByRole('button', { name: 'Gönder' }).click();
+  await black.getByRole('button', { name: 'Hakeme yeniden yaz' }).first().waitFor();
+  await black.getByText('Mesajın hakeme gitti.').waitFor();
   const bar = page.locator('.tn-alertbar:not([hidden])');
   await bar.waitFor({ timeout: 15_000 });
   await bar.getByText(`Hakem çağrısı: ${table.table}. masa`).waitFor();
   await bar.getByRole('link', { name: /Siyah oyuncu hakem çağırdı/ }).waitFor();
+  await bar.getByRole('link', { name: '✉️ 1 okunmamış mesaj →' }).waitFor();
   await shot(page, '5-hakem-seridi');
   await bar.getByRole('button', { name: 'Tamam' }).click();
   assert(!(await page.locator('.tn-alertbar').isVisible()), 'Tamam şeridi kapatır');
@@ -446,6 +456,17 @@ await test('oyuncu hakem çağırınca öğretmen panelinde kırmızı şerit ç
   await page.getByText(/Bu cihaza bildirim aç|Bildirim izni kapalı/).first().waitFor();
   await shot(page, '5-bildirim-karti');
   assert(!(await page.locator('.tn-alertbar').isVisible()), 'sekme değişince şerit geri gelmez');
+  await page.getByRole('link', { name: /^Mesajlar/ }).click();
+  const blackEntry = ALL.find(s => s.name === table.black);
+  const th = page.locator('section.tn-card', { hasText: blackEntry.name });
+  await th.getByText('Kural sorusu: Ko kuralını tam anlamadım').waitFor();
+  await th.getByRole('link', { name: `${table.table}. masaya git →` }).waitFor();
+  await shot(page, '5-mesajlar');
+  await th.getByRole('button', { name: 'Oyuna devam edin.' }).click();
+  await th.getByText('Oyuna devam edin.', { exact: true }).last().waitFor();
+  const reply = black.locator('.tn-replies');
+  await reply.getByText('Oyuna devam edin.').waitFor({ timeout: 20_000 });
+  await shot(black, '5-hakem-yaniti');
   await page.goto(back);
 });
 
@@ -501,6 +522,15 @@ await test('iki taraf onaylayınca sonuç karta ve öğretmene düşer', async (
   await button(can.page, 'Oyuncu kartıma dön').click();
   await can.page.getByText(/1\. tur: (Siyah|Beyaz), rakip .+ — (kazandın|kaybettin) \(sayımla\)/).waitFor();
   assert(await can.page.locator('.tn-chat').count() === 0, 'kartta sohbet kalmamalı');
+  // Kart: maç dışı mesaj; maça özgü seçenekler görünmez.
+  await button(can.page, '✉️ Öğretmenine yaz').click();
+  const dlg = can.page.locator('dialog.tn-msgdialog');
+  await dlg.getByRole('heading', { name: 'Öğretmenine yaz' }).waitFor();
+  assert(await dlg.getByRole('radio', { name: 'Rakibim gelmedi' }).count() === 0, 'maç dışında "Rakibim gelmedi" yok');
+  await dlg.getByRole('radio', { name: 'Maç saatimle ilgili' }).click();
+  await dlg.getByRole('button', { name: 'Gönder' }).click();
+  await can.page.locator('.tn-thread').getByText('Maç saatimle ilgili', { exact: true }).waitFor();
+  await shot(can.page, '6-kart-mesaj');
 });
 
 await test('öğretmen çıkıp yeniden girince anahtarı parolayla açar; yanlış parola açmaz', async () => {

@@ -137,6 +137,19 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
   sırrı (`npm run secrets:prod` eksikse kurar). Abonelik en çok 10 cihaz;
   silinmiş abonelik (404/410) kendiliğinden düşer.
 
+## 7d. Hakeme / öğretmene mesaj (2026-12-22)
+- Öğrenci hazır bir sorun seçer (core/tournament/messages.js MSG_KINDS) ve
+  isteğe bağlı en çok 200 harflik not yazar. "Başka bir sorun" not ister.
+- Maç ekranında "Hakem çağır" artık bu pencereyi açar: mesaj masa/tur bilgisiyle
+  gider ve masa hakem listesine alınır. Kartta "Öğretmenine yaz" maç dışı
+  seçeneklerle çalışır.
+- Sınır: 15 sn'de bir, günde 20 mesaj; kişi başı son 50 ileti saklanır.
+- Öğretmen: "Mesajlar" sekmesi (gerçek ad tarayıcıda çözülür), hazır yanıtlar
+  ya da kısa serbest yanıt. Panel şeridi okunmamış mesajı da gösterir.
+- Telefon bildirimi: "✉️ Mesaj · N. masa" + sorun türü; ad ve not bildirimde
+  yok. Mesaj hakemi de çağırdığı için aynı masanın HELP bildirimi 60 sn bastırılır.
+- Öğrenci yanıtı maç ekranında (15 sn'de bir) ve kartında görür.
+
 ## 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
 Tavsiye niteliğinde değerlendirildi. Uygulananlar:
 - Terimler: "Turnuvaya kayıt ol", "Oyuncu girişi", "Oyuncu kartım",
