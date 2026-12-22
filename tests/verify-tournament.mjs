@@ -333,7 +333,7 @@ await test('öğretmen eşleşmeyi gerçek adlarla görür ve yayınlar', async 
 });
 
 let table, canColor, rival, rivalPlayer;
-await test('rakip "Oyuncu girişi" ile döner; kart masa, renk ve rakibin takma adını gösterir', async () => {
+await test('rakip "Oyuncu girişi" ile döner; kart masa, renk, rakibin takma adını ve adını gösterir', async () => {
   // Kimin kiminle eşleştiğini öğrencilerin kendi kartlarından çıkar (sunucu adları bilmez).
   const cards = new Map();
   for (const st of ALL) {
@@ -364,6 +364,8 @@ await test('rakip "Oyuncu girişi" ile döner; kart masa, renk ve rakibin takma 
   assert(!(await page.locator('body').innerText()).includes(rivalPlayer.name), 'sunucu öğrenciye adını döndürmemeli');
   await page.getByText(`${canColor === 'black' ? 'Beyaz' : 'Siyah'} oynuyorsun`).waitFor();
   await page.getByText(`Masa ${table.table}`).first().waitFor();
+  // Öğretmen paneli yayından önce adları açıp gönderdi: rakibin kartında listedeki ad (öğrencinin yazdığı değil) ve şube görünür.
+  await page.locator('.tn-oppname', { hasText: `${CAN.listName} · ${CAN.section}` }).waitFor();
   await can.page.reload();
   await can.page.getByRole('heading', { name: CAN.name }).waitFor();
   await can.page.getByText(`${canColor === 'black' ? 'Siyah' : 'Beyaz'} oynuyorsun`).waitFor();

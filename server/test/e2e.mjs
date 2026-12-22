@@ -302,6 +302,25 @@ await step('kart eşleşmeyi gösterir: saat, masa, renk, rakibin takma adı', a
   assert.equal((await post('/api/confirm-time', { matchId }, { token: blackToken })).status, 200);
 });
 
+await step('öğretmen tarayıcısının açtığı ad yalnız rakibin kartında görünür', async () => {
+  const entries = (await get('/api/teacher/entries', { token: teacher })).data.entries;
+  const mine = await revealDeep(entries, teacherPrivate);
+  assert.ok(mine.every(e => e.shown === false));
+  const rows = mine.map(e => ({ id: e.id, name: e.listName || e.name }));
+  assert.equal((await post('/api/teacher/shown-names', { entries: rows }, { token: blackToken })).status, 403);
+  const r = await post('/api/teacher/shown-names', { entries: [...rows, { id: 'yok', name: 'Kimse' }, { id: rows[0].id, name: 'x' }] }, { token: teacher });
+  assert.equal(r.data.updated, rows.length);
+  assert.equal((await post('/api/teacher/shown-names', { entries: rows }, { token: teacher })).data.updated, 0, 'değişmeyen ad yeniden yazılmaz');
+  const b = (await get('/api/me', { token: blackToken })).data.next;
+  const w = (await get('/api/me', { token: whiteToken })).data.next;
+  const byId = Object.fromEntries(mine.map(e => [e.nickname, e]));
+  assert.equal(b.opponentName, byId[b.opponent].listName || byId[b.opponent].name);
+  assert.equal(b.opponentSection, byId[b.opponent].section);
+  assert.equal(w.opponentName, byId[w.opponent].listName || byId[w.opponent].name);
+  const pub = JSON.stringify((await get('/api/live', { origin: null })).data) + JSON.stringify((await get('/api/info')).data);
+  for (const e of mine) assert.ok(!pub.includes(e.listName || e.name), 'girişsiz yanıtta ad yok');
+});
+
 let bws, wws, sws;
 await step('oyuncu WebSocket\'i belirteçle bağlanır, adreste belirteç yok', async () => {
   bws = openWs(`/api/match/${matchId}/ws`, blackToken);

@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.6';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.6';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.6';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.6';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.6';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.6';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.6';
-import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.6';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.6';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.7';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.7';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.7';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.7';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.7';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.7';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.7';
+import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.7';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.7';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -661,6 +661,7 @@ async function card() {
       h('h2', { text: `${when} · Masa ${next.table}` }),
       h('p', { class: 'tn-big-text', text: `${colorTr(next.color)} oynuyorsun` }),
       h('p', { text: `Rakibin: ${next.opponent}` }),
+      next.opponentName ? h('p', { class: 'tn-big-text tn-oppname', text: `${next.opponentName} · ${next.opponentSection}` }) : '',
       h('p', { class: 'tn-note', text: next.slotLabel || '' }),
       next.timeDeal?.agreed ? '' : next.confirmed ? h('p', { class: 'tn-ok', text: 'Saati onayladın ✓' })
         : btn('Saati onayla', async () => { await api.confirmTime(next.matchId); card(); }, 'tn-btn'),
@@ -704,7 +705,7 @@ async function card() {
   const hist = h('section', { class: 'tn-card' }, h('h2', { text: 'Turlar' }),
     me.history.length ? h('ol', { class: 'tn-history' }, me.history.map(x => h('li', {
       text: x.bye ? `${x.round}. tur: bay, 1 puan` : x.unpaired ? `${x.round}. tur: eşleşme yok` :
-        `${x.round}. tur: ${colorTr(x.color)}, rakip ${x.opponent}${x.result ? ` — ${x.result.won ? 'kazandın' : 'kaybettin'} (${reasonTr[x.result.reason] || x.result.reason})` : ` — ${phaseTr[x.phase] || ''}`}`,
+        `${x.round}. tur: ${colorTr(x.color)}, rakip ${x.opponent}${x.opponentName ? ` (${x.opponentName})` : ''}${x.result ? ` — ${x.result.won ? 'kazandın' : 'kaybettin'} (${reasonTr[x.result.reason] || x.result.reason})` : ` — ${phaseTr[x.phase] || ''}`}`,
     }))) : h('p', { class: 'tn-note', text: 'Henüz oyun yok.' }));
   screen(
     h('div', { class: 'tn-cardhead' },
@@ -1098,6 +1099,7 @@ async function teacher(tab) {
     body);
   try {
     await backfillNameChecks().catch(e => { if (e.status === 401) throw e; });
+    await backfillShownNames().catch(e => { if (e.status === 401) throw e; });
     if (tab === 'liste') await teacherRoster(body);
     else if (tab === 'kayitlar') await teacherEntries(body);
     else if (tab === 'tur') await teacherRound(body);
@@ -1122,6 +1124,17 @@ async function readListFile(file) {
 
 /* Ad kontrolünden önce yüklenen liste satırları: öğretmen paneli açıldığında
    adların sade biçimi bir kez sunucuya eklenir (kayıtta 2 harf paylı kontrol için). */
+/** Rakibin kartında görünecek adlar: anahtar yalnız bu tarayıcıda olduğundan adları burada açıp gönderir. */
+let shownDone = false;
+async function backfillShownNames(force = false) {
+  if (shownDone && !force) return;
+  const d = await T.entries();
+  const ok = v => typeof v === 'string' && v !== '(çözülemedi)' && !isSealed(v);
+  const rows = d.entries.filter(e => e.active && !e.shown && (ok(e.listName) || ok(e.name))).map(e => ({ id: e.id, name: ok(e.listName) ? e.listName : e.name }));
+  if (rows.length) await api.teacher.shownNames(rows);
+  shownDone = true;
+}
+
 let nameChecksDone = false, nameChecksError = '';
 async function backfillNameChecks(force = false) {
   if (nameChecksDone && !force) return;
@@ -1339,7 +1352,7 @@ function showDraft(out, d, body) {
       h('p', { class: 'tn-note', text: d.reasons.map(r => ({ NO_COMMON_SLOT: 'Ortak saat yok: ek saat açın ya da öğrenciden yeni saat isteyin.', NO_NEW_OPPONENT: 'Yeni rakip kalmadı.', NO_COMPLETE_MATCHING: 'Tam eşleşme bulunamadı.', REPEATED_BYE: 'Bay ikinci kez veriliyor.' }[r.code] || r.code)).join(' ') })) : null,
     err,
     btn(`${d.no}. turu yayınla`, async () => {
-      try { await T.publish(d.no, d.draftVersion); go('ogretmen/canli'); } catch (e) { showError(err, e); }
+      try { await backfillShownNames(true).catch(() => {}); await T.publish(d.no, d.draftVersion); go('ogretmen/canli'); } catch (e) { showError(err, e); }
     }, 'tn-btn tn-primary tn-big'));
 }
 
