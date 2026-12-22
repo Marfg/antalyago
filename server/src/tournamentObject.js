@@ -13,16 +13,17 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.5';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.5';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.5';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.5';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.5';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.5';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.5';
-import { json, fail, readJson } from './http.js?v=2026-12-21.5';
-import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.5';
-import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.5';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.6';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.6';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.6';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.6';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.6';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.6';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.6';
+import { json, fail, readJson } from './http.js?v=2026-12-21.6';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.6';
+import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.6';
+import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.6';
 
 /** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
 const ALERT_TEXT = reason => {
@@ -208,6 +209,8 @@ export class TournamentObject extends DurableObject {
         if (p === '/api/messages/read' && m === 'POST') { this.msgs.readP[actor.playerId] = now; await this.saveMsgs(); return json({ ok: true }); }
         if (p === '/api/reschedule' && m === 'POST') return this.requestReschedule(actor.playerId, await readJson(request), now);
         if (p === '/api/confirm-time' && m === 'POST') return this.confirmTime(actor.playerId, await readJson(request));
+        if (p === '/api/time-proposal' && m === 'POST') return this.timeProposal(actor.playerId, await readJson(request), now);
+        if (p === '/api/time-response' && m === 'POST') return this.timeResponse(actor.playerId, await readJson(request), now);
         return fail(p.startsWith('/api/teacher/') ? 403 : 404, p.startsWith('/api/teacher/') ? 'FORBIDDEN' : 'NOT_FOUND');
       }
       if (actor.role === 'teacher' && p.startsWith('/api/teacher/')) return this.teacher(p.slice(13), m, request, now);
@@ -465,6 +468,7 @@ export class TournamentObject extends DurableObject {
         startsAt: info?.scheduledAt ?? null, slotLabel: info?.scheduledAt ? slotLabel(info.scheduledAt) : null,
         confirmed: Boolean(info?.confirmed?.[color]),
         phase: info?.summary?.phase || 'scheduled',
+        timeDeal: info && !res ? this.dealFor(info, color, now) : null,
         result: res ? { won: res.winnerId === playerId, reason: res.reason } : null,
       };
       history.push(item);
@@ -523,6 +527,71 @@ export class TournamentObject extends DurableObject {
     this.reschedules.push({ playerId, matchId: body?.matchId || null, round: Number(body?.round) || null, note, at: now, open: true });
     await this.saveCore();
     return json({ ok: true });
+  }
+
+  /* ── Ortak maç saati teklifi ── */
+
+  /** Teklif kuralları için bağlam: turun günleri, oyun aralığı, maçın hâlâ açık olup olmadığı. */
+  dealCtx(m, now) {
+    const days = allowedDays(this.slots[m.round]);
+    return {
+      days: days.length ? days : [istDay(m.scheduledAt)],
+      rules: this.cfg.rules,
+      now,
+      open: (!m.summary || m.summary.phase === 'scheduled') && now < m.scheduledAt,
+    };
+  }
+
+  dealFor(m, color, now) {
+    const ctx = this.dealCtx(m, now);
+    const w = windowOf(this.cfg.rules);
+    return { ...dealView(m.deal || emptyDeal(), color, ctx), days: ctx.days, window: { from: w.fromLabel, last: w.lastLabel } };
+  }
+
+  playerMatch(playerId, matchId) {
+    const m = this.matches[matchId];
+    if (!m) return { error: fail(404, 'NO_MATCH') };
+    const color = m.blackId === playerId ? 'black' : m.whiteId === playerId ? 'white' : null;
+    if (!color) return { error: fail(403, 'FORBIDDEN') };
+    if (this.t.results.has(matchId)) return { error: fail(409, 'FINISHED', { message: 'Bu maç bitti.' }) };
+    return { m, color };
+  }
+
+  /** Kesinleşen saati maç masasına yazar; masa başlamışsa saat değişmez. */
+  async applyTime(matchId, startsAt, now) {
+    const m = this.matches[matchId];
+    const stub = this.env.MATCH.get(this.env.MATCH.idFromName(matchId));
+    const res = await stub.fetch('https://do/reschedule', { method: 'POST', body: JSON.stringify({ scheduledAt: startsAt, slotLabel: slotLabel(startsAt) }) });
+    if (!res.ok) return false;
+    m.scheduledAt = startsAt;
+    m.confirmed = { black: true, white: true };
+    return true;
+  }
+
+  async timeProposal(playerId, body, now) {
+    const { m, color, error } = this.playerMatch(playerId, body?.matchId);
+    if (error) return error;
+    const startsAt = body?.startsAt !== undefined ? Number(body.startsAt) : istToMs(body?.day, body?.time);
+    const deal = structuredClone(m.deal || emptyDeal());
+    const r = propose(deal, color, startsAt ?? NaN, this.dealCtx(m, now));
+    if (!r.ok) return fail(409, r.code, { message: r.message });
+    m.deal = deal;
+    this.audit('timeProposal', { matchId: body.matchId, by: color, startsAt }, now);
+    await this.saveCore();
+    return json({ ok: true, card: this.card(playerId, now) });
+  }
+
+  async timeResponse(playerId, body, now) {
+    const { m, color, error } = this.playerMatch(playerId, body?.matchId);
+    if (error) return error;
+    const deal = structuredClone(m.deal || emptyDeal());
+    const r = respond(deal, color, Boolean(body?.accept), this.dealCtx(m, now));
+    if (!r.ok) return fail(409, r.code, { message: r.message });
+    if (r.accepted && !await this.applyTime(body.matchId, r.startsAt, now)) return fail(409, 'CLOSED', { message: 'Maç başladı; saat artık değiştirilemez.' });
+    m.deal = deal;
+    this.audit('timeResponse', { matchId: body.matchId, by: color, accepted: r.accepted, startsAt: r.startsAt }, now);
+    await this.saveCore();
+    return json({ ok: true, accepted: r.accepted, card: this.card(playerId, now) });
   }
 
   async confirmTime(playerId, body) {
@@ -660,6 +729,20 @@ export class TournamentObject extends DurableObject {
       }
       case 'POST publish': return this.publish(body, now);
       case 'GET live': return json(this.teacherLive(now, nameOf));
+      case 'POST match-time': {
+        const mt = this.matches[body.matchId];
+        if (!mt) return fail(404, 'NO_MATCH');
+        const startsAt = body.startsAt !== undefined ? Number(body.startsAt) : istToMs(body.day, body.time);
+        if (!Number.isFinite(startsAt) || startsAt <= now) return fail(400, 'BAD_TIME', { message: 'Gelecekte bir saat seçin.' });
+        if (mt.summary && mt.summary.phase !== 'scheduled') return fail(409, 'STARTED', { message: 'Maç başladı; saat değiştirilemez.' });
+        const deal = structuredClone(mt.deal || emptyDeal());
+        teacherSet(deal, startsAt, now);
+        if (!await this.applyTime(body.matchId, startsAt, now)) return fail(409, 'STARTED', { message: 'Maç başladı; saat değiştirilemez.' });
+        mt.deal = deal;
+        this.audit('matchTime', { matchId: body.matchId, startsAt }, now);
+        await this.saveCore();
+        return json({ ok: true, slotLabel: slotLabel(startsAt) });
+      }
       case 'GET reschedules': return json(this.reschedules.map(x => ({ ...x, ...nameOf(x.playerId) })));
       case 'GET reports': return json(this.reports.map(x => ({ ...x, reporter: nameOf(x.reporterId).nickname, author: nameOf(x.authorId).nickname })));
       case 'POST close': {
@@ -821,6 +904,7 @@ export class TournamentObject extends DurableObject {
       matchId, round: m.round, table: m.table, scheduledAt: m.scheduledAt, slotLabel: slotLabel(m.scheduledAt),
       black: nameOf(m.blackId).name, white: nameOf(m.whiteId).name, blackNick: nameOf(m.blackId).nickname, whiteNick: nameOf(m.whiteId).nickname,
       blackSection: nameOf(m.blackId).section, whiteSection: nameOf(m.whiteId).section, confirmed: m.confirmed, summary: m.summary,
+      deal: m.deal ? { agreed: m.deal.agreed?.by || null, pending: m.deal.proposals.some(p => p.status === 'pending' && p.startsAt > now), used: m.deal.proposals.length } : null,
     }));
     const current = Math.max(0, ...rows.map(r => r.round));
     const cur = rows.filter(r => r.round === current).sort((a, b) => rank(a.summary) - rank(b.summary) || a.table - b.table);

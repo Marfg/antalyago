@@ -14,12 +14,12 @@
  * gönderir, geri sayım ekranda yapılır.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js?v=2026-12-21.5';
-import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-21.5';
-import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-21.5';
-import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-21.5';
-import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-21.5';
-import { json, fail } from './http.js?v=2026-12-21.5';
+import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js?v=2026-12-21.6';
+import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-21.6';
+import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-21.6';
+import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-21.6';
+import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-21.6';
+import { json, fail } from './http.js?v=2026-12-21.6';
 
 const REPORT_RETRY_MS = 10000;
 
@@ -51,6 +51,8 @@ export class MatchObject extends DurableObject {
 
     if (path === '/init' && request.method === 'POST') return this.init(await request.json(), now);
     if (!this.match) return fail(404, 'NO_MATCH');
+    // Yalnız turnuva nesnesinden gelir: Worker bu yolu dışarıya iletmez.
+    if (path === '/reschedule' && request.method === 'POST') return this.reschedule(await request.json(), now);
 
     if (request.headers.get('Upgrade') === 'websocket') return this.upgrade(actor, request.headers.get('x-ws-protocol'));
     if (path === '/view') return json(this.viewFor(actor, now));
@@ -85,6 +87,19 @@ export class MatchObject extends DurableObject {
     this.match = createMatch(spec);
     this.chat = createChat();
     await this.save();
+    await this.afterChange(now);
+    return json({ ok: true });
+  }
+
+  /** Kesinleşen ortak saat: masa henüz başlamadıysa başlangıç ve gelmeyen bildirimi yeni saate kayar. */
+  async reschedule({ scheduledAt, slotLabel }, now) {
+    if (this.match.phase !== 'scheduled') return fail(409, 'NOT_SCHEDULED');
+    if (!Number.isFinite(scheduledAt)) return fail(400, 'BAD_TIME');
+    this.match.scheduledAt = scheduledAt;
+    this.match.autoStart = true;
+    this.match.noShowNotified = false;
+    this.meta.slotLabel = slotLabel;
+    this.meta.noShow = null;
     await this.afterChange(now);
     return json({ ok: true });
   }

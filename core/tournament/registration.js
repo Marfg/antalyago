@@ -12,9 +12,9 @@
  * olduğu için `registerEntry` orada atomiktir: aynı numarayla eşzamanlı iki
  * başvurudan yalnız biri kart oluşturur, ikincisi mevcut kaydı değiştirmez.
  */
-import { isValidSection } from './config.js?v=2026-12-21.5';
-import { isSealed } from './seal.js?v=2026-12-21.5';
-import { seededRandom } from './pairing.js?v=2026-12-21.5';
+import { isValidSection } from './config.js?v=2026-12-21.6';
+import { isSealed } from './seal.js?v=2026-12-21.6';
+import { seededRandom } from './pairing.js?v=2026-12-21.6';
 
 export const MESSAGES = Object.freeze({
   NAME_REQUIRED: 'Adını ve soyadını yaz.',

@@ -150,6 +150,16 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
   yok. Mesaj hakemi de çağırdığı için aynı masanın HELP bildirimi 60 sn bastırılır.
 - Öğrenci yanıtı maç ekranında (15 sn'de bir) ve kartında görür.
 
+## 7e. Rakiple ortak maç saati teklifi (2026-12-22)
+
+- Kullanıcı kararı: eşleşme duyurulunca oyuncular rakipleriyle anlaşıp turun günlerinde (perşembe/cuma) belirli bir dakika teklif eder (ör. 19.34). Aralık 18.00–21.00 (son başlangıç = 22.15 − 75 dk).
+- Her oyuncunun tur başına **tek** teklif hakkı var. Reddedilirse sıra rakibe geçer; o da tek teklif yapabilir. Kabul edilen saat kilitlenir, oyuncu bir daha değiştiremez.
+- Teklif en az 30 dk sonrası için verilir; saati geçen bekleyen teklif düşer. Eşleşmedeki saat gelene dek teklif/yanıt açıktır; anlaşma yoksa eşleşmedeki saat geçerli kalır.
+- Günler, öğretmenin o tur için açtığı saatlerin günlerinden alınır.
+- Kabulde maç masasının başlangıç saati ve "gelmeyen" bildirimi yeni saate kayar (MatchObject `/reschedule`, dışarıya kapalı iç yol).
+- Öğretmen, başlamamış masanın maç ekranındaki "Maç saatini ata" kutusundan saati kesin olarak atayabilir; canlı listede "🤝 oyuncular anlaştı / saati öğretmen atadı / saat teklifi bekliyor" görünür.
+- Kod: `core/tournament/timeDeal.js`; uçlar `POST /api/time-proposal`, `POST /api/time-response`, `POST /api/teacher/match-time`.
+
 ## 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
 Tavsiye niteliğinde değerlendirildi. Uygulananlar:
 - Terimler: "Turnuvaya kayıt ol", "Oyuncu girişi", "Oyuncu kartım",
