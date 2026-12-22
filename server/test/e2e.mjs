@@ -466,6 +466,35 @@ await step('iki pas → sayım; itiraz → hakem; sonuç kendiliğinden kesinle�
   assert.ok(!students.some(s => JSON.stringify(msg).includes(s.name.split(' ')[1])) && !JSON.stringify(got.body.toString('latin1')).includes('masa'), 'şifreli; ad yok');
   const test = await post('/api/teacher/push-test', {}, { token: teacher });
   assert.equal(test.data.sent, 1);
+
+  // Hakeme mesaj: hazır seçenek + not; bildirimde ad ve not yok; öğretmen yanıtı öğrenciye düşer.
+  assert.equal((await post('/api/messages', { kind: 'other', note: ' ' }, { token: whiteToken })).status, 400, 'boş not');
+  assert.equal((await post('/api/messages', { kind: 'rules', matchId: 'baska-mac' }, { token: whiteToken })).status, 403, 'başkasının maçı');
+  const pushes = receiver.received.length;
+  const sent = await post('/api/messages', { kind: 'clock', note: 'Saatim 2 dakika geri gitti', matchId }, { token: whiteToken });
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
+  assert.equal((await post('/api/messages', { kind: 'rules' }, { token: whiteToken })).status, 429, 'art arda mesaj');
+  for (let i = 0; i < 40 && receiver.received.length === pushes; i++) await sleep(100);
+  const mpush = await phone.decrypt(receiver.received.at(-1).body);
+  assert.match(mpush.title, /Mesaj · 1\. masa/);
+  assert.equal(mpush.body, 'Saat ya da süre sorunu (not var)');
+  assert.ok(!JSON.stringify(mpush).includes('geri gitti'), 'not bildirimde yok');
+  const inbox = (await get('/api/teacher/messages', { token: teacher })).data;
+  const th = inbox.threads[0];
+  assert.equal(th.unread, 1);
+  assert.equal(th.items.at(-1).note, 'Saatim 2 dakika geri gitti');
+  assert.equal(th.items.at(-1).table, 1);
+  assert.ok(inbox.presets.length >= 3);
+  assert.equal((await get('/api/teacher/alerts', { token: teacher })).data.unreadMessages, 1);
+  assert.equal((await post('/api/teacher/messages-reply', { playerId: th.playerId, text: 'Saati durdurdum, bekleyin.' }, { token: teacher })).status, 200);
+  assert.equal((await get('/api/teacher/alerts', { token: teacher })).data.unreadMessages, 0, 'yanıtlanan okunmuş sayılır');
+  assert.equal((await get('/api/me', { token: whiteToken })).data.unreadMessages, 1);
+  const mine = (await get('/api/messages', { token: whiteToken })).data;
+  assert.deepEqual(mine.thread.map(m => m.from), ['player', 'teacher']);
+  assert.equal(mine.thread[1].text, 'Saati durdurdum, bekleyin.');
+  await post('/api/messages/read', {}, { token: whiteToken });
+  assert.equal((await get('/api/me', { token: whiteToken })).data.unreadMessages, 0);
+  assert.equal((await get('/api/teacher/messages', { token: whiteToken })).status, 403, 'öğrenci gelen kutusunu göremez');
   await receiver.close();
   const live = (await get('/api/teacher/live', { token: teacher })).data;
   assert.equal(live.tables[0].table, 1, 'yardım isteyen masa önce');

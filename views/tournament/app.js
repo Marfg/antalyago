@@ -16,13 +16,14 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.3';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.3';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.3';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.3';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.3';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.3';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.3';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.4';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.4';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.4';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.4';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.4';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.4';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.4';
+import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.4';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -130,6 +131,48 @@ function confirmDialog(text, yes = 'Evet', no = 'Vazgeç') {
   });
 }
 
+/* ── Hakeme mesaj (öğrenci) ──
+   Hazır sorun seçeneği + isteğe bağlı kısa not. Maç içinden yazılırsa masa ve
+   tur eklenir ve hakem de çağrılır. Öğretmenin yanıtı kartta ve maç ekranında görünür. */
+function messageDialog({ matchId = null } = {}) {
+  return new Promise(resolve => {
+    const kinds = MSG_KINDS.filter(k => matchId || !k.match);
+    let kind = null;
+    const err = h('p', { class: 'tn-error', role: 'alert' });
+    const chips = h('div', { class: 'tn-kinds', role: 'radiogroup', 'aria-label': 'Sorun ne?' });
+    const paint = () => fill(chips, ...kinds.map(k => h('button', {
+      type: 'button', class: `tn-chip${kind === k.id ? ' on' : ''}`, role: 'radio', 'aria-checked': String(kind === k.id),
+      onclick: () => { kind = k.id; err.textContent = ''; paint(); },
+    }, k.text)));
+    paint();
+    const note = h('textarea', { class: 'tn-input tn-note-input', maxlength: String(NOTE_MAX), rows: '3', 'aria-label': 'Kısa not',
+      placeholder: 'İstersen kısaca anlat (en çok 200 harf).' });
+    const send = btn('Gönder', async () => {
+      const v = validateMessage({ kind, note: note.value });
+      if (!v.ok) { err.textContent = v.message; return; }
+      send.disabled = true;
+      try {
+        await api.sendMessage(kind, v.note, matchId);
+        d.close(); resolve(true);
+      } catch (e) { err.textContent = e.message; send.disabled = false; }
+    }, 'tn-btn tn-primary');
+    const d = h('dialog', { class: 'tn-dialog tn-msgdialog' },
+      h('h2', { text: matchId ? 'Hakeme yaz' : 'Öğretmenine yaz' }),
+      h('p', { class: 'tn-note', text: 'Sorun ne? Birine dokun.' }), chips, note, err,
+      h('div', { class: 'tn-row' }, btn('Vazgeç', () => { d.close(); resolve(false); }, 'tn-btn tn-ghost'), send));
+    d.addEventListener('close', () => d.remove());
+    document.body.append(d);
+    d.showModal();
+  });
+}
+/** Mesaj dizisi: öğrencinin mesajları ve öğretmenin yanıtları. */
+function messageThread(thread, { mineLabel = 'Sen', teacherLabel = 'Öğretmen' } = {}) {
+  return h('ol', { class: 'tn-msgs tn-thread' }, thread.map(m => h('li', { class: m.from === 'teacher' ? 'tn-theirs' : 'tn-mine' },
+    h('span', { class: 'tn-who', text: m.from === 'teacher' ? teacherLabel : mineLabel }),
+    h('span', { text: m.from === 'teacher' ? m.text : `${m.table ? `${m.table}. masa · ` : ''}${m.kindText}${m.note ? `: ${m.note}` : ''}` }),
+    h('time', { text: `${dayKey(m.at)} ${timeKey(m.at)}` }))));
+}
+
 /* ── Yönlendirme ── */
 
 async function route() {
@@ -157,7 +200,7 @@ async function route() {
    Panel açıkken 10 saniyede bir yeni çağrılara bakılır: ses, kırmızı şerit ve
    (izin verildiyse) masaüstü bildirimi. Telefon kilitliyken Web Push ayrıca gelir. */
 const ALERT_SEEN = 'antalyago-turnuva-hakem-son';
-let alertTimer = null, audioCtx = null, alertPrimed = false;
+let alertTimer = null, audioCtx = null, alertPrimed = false, lastUnread = 0;
 const alertBar = h('div', { class: 'tn-alertbar', role: 'alert', hidden: true });
 document.body.append(alertBar);
 addEventListener('pointerdown', () => { try { audioCtx ||= new AudioContext(); audioCtx.resume?.(); } catch { /* ses yok */ } }, { capture: true });
@@ -174,12 +217,13 @@ function beep() {
     }
   } catch { /* tarayıcı sesi engelledi: şerit yine görünür */ }
 }
-function showAlerts(list, open) {
-  if (!open.length) { alertBar.hidden = true; return; }
+function showAlerts(list, open, unread = 0) {
+  if (!open.length && !unread) { alertBar.hidden = true; return; }
   const latest = list.filter(a => open.some(o => o.matchId === a.matchId)).slice(-3).reverse();
   fill(alertBar,
-    h('b', { text: `🔔 Hakem çağrısı: ${open.map(o => `${o.table}. masa`).join(', ')}` }),
+    open.length ? h('b', { text: `🔔 Hakem çağrısı: ${open.map(o => `${o.table}. masa`).join(', ')}` }) : null,
     ...latest.map(a => h('a', { href: `#mac-${a.matchId}`, text: `${a.table}. masa: ${a.text} →` })),
+    unread ? h('a', { href: '#ogretmen/mesajlar', text: `✉️ ${unread} okunmamış mesaj →` }) : null,
     btn('Tamam', () => { alertBar.hidden = true; }, 'tn-btn tn-small'));
   alertBar.hidden = false;
 }
@@ -190,6 +234,14 @@ async function checkAlerts() {
   const last = Number(localStorage.getItem(ALERT_SEEN) || 0);
   const fresh = d.alerts.filter(a => a.at > last);
   const primed = alertPrimed; alertPrimed = true;
+  const unread = d.unreadMessages || 0;
+  const newMsg = unread > lastUnread;
+  lastUnread = unread;
+  if (newMsg) {
+    if (primed && !fresh.length) beep();
+    if (!location.hash.startsWith('#ogretmen/mesajlar')) alertBar.hidden = false;
+    else teacherMessagesRefresh?.();
+  }
   if (fresh.length) {
     localStorage.setItem(ALERT_SEEN, String(fresh.at(-1).at));
     if (primed) {        // panel açılırken bekleyen eski çağrılar için ses çalmaz, şerit yine çıkar
@@ -201,14 +253,15 @@ async function checkAlerts() {
     }
     alertBar.hidden = false;
   }
-  if (fresh.length || !alertBar.hidden) showAlerts(d.alerts, d.open);
+  if (fresh.length || !alertBar.hidden) showAlerts(d.alerts, d.open, location.hash.startsWith('#ogretmen/mesajlar') ? 0 : unread);
 }
 function startAlertWatch() {
   if (alertTimer) return;
   checkAlerts();
   alertTimer = setInterval(checkAlerts, 10_000);
 }
-function stopAlertWatch() { clearInterval(alertTimer); alertTimer = null; alertPrimed = false; alertBar.hidden = true; }
+function stopAlertWatch() { clearInterval(alertTimer); alertTimer = null; alertPrimed = false; lastUnread = 0; alertBar.hidden = true; }
+let teacherMessagesRefresh = null;
 
 /* Telefon bildirimi (Web Push) ayarı: Canlı masalar sekmesinin başında. */
 const b64uToBytes = s => { const t = s.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(t + '='.repeat((4 - t.length % 4) % 4)), c => c.charCodeAt(0)); };
@@ -591,6 +644,14 @@ async function card() {
   const editable = Object.values(me.availability).some(a => a.editable);
   const urgent = missing.length || redo.length;
   if (editable) availBox.append(btn(redo.length && !missing.length ? 'Saatlerimi sırayla seç' : missing.length ? 'Saatlerimi seç' : 'Saatlerimi değiştir', () => editAvailability(me), urgent ? 'tn-btn tn-primary tn-big' : 'tn-btn tn-ghost'));
+  // Hakem / öğretmen mesajları: yeni yanıt varsa kartın başında da duyurulur.
+  let thread = [];
+  try { thread = (await api.messages()).thread; } catch { /* kart yine açılır */ }
+  const msgBox = h('section', { class: `tn-card${me.unreadMessages ? ' tn-warn' : ''}` }, h('h2', { text: 'Öğretmenine yaz' }),
+    me.unreadMessages ? h('p', { class: 'tn-big-text', role: 'status', text: `🔔 Öğretmeninden ${me.unreadMessages} yeni yanıt var` }) : null,
+    thread.length ? messageThread(thread.slice(-6)) : h('p', { class: 'tn-note', text: 'Maç saati, giriş ya da kurallarla ilgili bir sorun olursa buradan yaz.' }),
+    btn('✉️ Öğretmenine yaz', async () => { if (await messageDialog()) card(); }, 'tn-btn'));
+  if (me.unreadMessages) api.readMessages().catch(() => {});
   const hist = h('section', { class: 'tn-card' }, h('h2', { text: 'Turlar' }),
     me.history.length ? h('ol', { class: 'tn-history' }, me.history.map(x => h('li', {
       text: x.bye ? `${x.round}. tur: bay, 1 puan` : x.unpaired ? `${x.round}. tur: eşleşme yok` :
@@ -602,7 +663,7 @@ async function card() {
         h('div', {}, h('h1', { text: myName.read() || me.nickname }), h('p', { class: 'tn-note', text: `${me.section} · turnuva adın: ${me.nickname}` }),
           me.avatarEditable ? btn('Avatarımı değiştir', () => changeAvatarView(me), 'tn-link') : null)),
       h('div', { class: 'tn-score' }, h('span', { text: `${me.round.current}/${me.round.total} tur` }), h('b', { text: `${me.points} puan` }))),
-    nextBox, availBox, hist,
+    ...(me.unreadMessages ? [msgBox, nextBox, availBox, hist] : [nextBox, availBox, hist, msgBox]),
     btn('Çıkış yap', async () => { await api.logout(); go(''); }, 'tn-btn tn-ghost'),
     h('p', { class: 'tn-note', text: 'Ortak bir cihazdaysan çıkış yapmayı unutma.' }));
 }
@@ -694,6 +755,8 @@ async function match(matchId) {
     h('div', { class: 'tn-arena' }, cards.black, boardHost, cards.white),
     actions, err, status, chat);
   fill(root, h('div', { class: 'tn-screen tn-wide' }, layout));
+  const repliesSlot = h('div');
+  status.after(repliesSlot);
 
   const isTeacher = session.read()?.role === 'teacher';
   const cmd = async (type, args = {}) => {
@@ -703,6 +766,26 @@ async function match(matchId) {
     catch (e) { showError(err, e); }
     finally { busy = false; }
   };
+
+  /* Hakem çağrısı = mesaj + masayı hakem listesine alma. Yanıtlar 15 sn'de bir okunur. */
+  const replies = h('section', { class: 'tn-card tn-replies', role: 'status', 'aria-live': 'polite', hidden: true });
+  async function askReferee() {
+    if (!(await messageDialog({ matchId }))) return;
+    if (!view?.refereeRequested && view?.phase !== 'finished') await cmd('callReferee');
+    status.textContent = 'Mesajın hakeme gitti. Yanıt burada görünecek.';
+    loadReplies();
+  }
+  async function loadReplies() {
+    if (isTeacher) return;
+    try {
+      const d = await api.messages();
+      const mine = d.thread.filter(m => m.from === 'teacher' || m.table);
+      if (!mine.length) { replies.hidden = true; return; }
+      fill(replies, h('h2', { text: 'Hakemle mesajların' }), messageThread(mine.slice(-4)));
+      replies.hidden = false;
+      if (d.unread) api.readMessages().catch(() => {});
+    } catch { /* sessiz: maç sürer */ }
+  }
 
   function draw() {
     const v = view;
@@ -752,7 +835,7 @@ async function match(matchId) {
           if (await confirmDialog(theyPassed ? 'Rakibin pas verdi. Sen de pas verirsen oyun biter ve sayım başlar. Emin misin?' : 'Pas vermek istediğine emin misin? Sıra rakibine geçer.', 'Pas ver')) cmd('pass');
         }, 'tn-btn', { disabled: !myTurn }),
         btn('Terk et', async () => { if (await confirmDialog('Oyunu terk etmek istediğine emin misin? Bu oyunu kaybedersin.', 'Terk et')) cmd('resign'); }, 'tn-btn tn-ghost'),
-        btn(v.refereeRequested ? 'Hakem çağrıldı' : 'Hakem çağır', () => cmd('callReferee'), 'tn-btn tn-ghost', { disabled: v.refereeRequested })));
+        btn(v.refereeRequested ? 'Hakeme yeniden yaz' : 'Hakem çağır', askReferee, 'tn-btn tn-ghost')));
     } else if (v.phase === 'counting' && counting) {
       const issues = counting.issues;
       const open = !!issues && !issues.complete;
@@ -800,7 +883,7 @@ async function match(matchId) {
       }
       kids.push(h('div', { class: 'tn-row' },
         btn(v.chatMuted ? 'Sesi aç' : 'Sessize al', () => api.mute(matchId, !v.chatMuted), 'tn-btn tn-ghost tn-small'),
-        btn('Hakem çağır', () => cmd('callReferee'), 'tn-btn tn-ghost tn-small', { disabled: v.phase === 'finished' })));
+        btn('Hakem çağır', askReferee, 'tn-btn tn-ghost tn-small', { disabled: v.phase === 'finished' })));
       setTimeout(() => list.lastElementChild?.scrollIntoView({ block: 'nearest' }), 0);
     }
     fill(chat, ...kids);
@@ -820,6 +903,8 @@ async function match(matchId) {
     paintClocks();
   };
   api.matchView(matchId).then(onState).catch(e => { if (e.status === 401) go('giris'); else showError(err, e); });
+  repliesSlot.append(replies);
+  if (!isTeacher) { loadReplies(); const rt = setInterval(loadReplies, 15_000); disposers.push(() => clearInterval(rt)); }
   disposers.push(api.subscribe(`/api/match/${matchId}/ws`, onState, s => { status.textContent = s === 'reconnecting' ? 'Bağlantı yeniden kuruluyor… Saat sunucuda işlemeye devam eder.' : ''; }));
   const paintClocks = clockTicker(() => view, clocks);
 }
@@ -957,7 +1042,7 @@ async function teacher(tab) {
   if (session.read()?.role !== 'teacher') return teacherLogin();
   try { if (!(await ensureTeacherKey())) return teacherKeyScreen(); }
   catch (e) { if (e.status === 401) return teacherLogin(); throw e; }
-  const tabs = [['liste', 'Öğrenci listesi'], ['kayitlar', 'Kayıtlar'], ['tur', 'Tur yönetimi'], ['canli', 'Canlı masalar'], ['sonuclar', 'Sonuçlar']];
+  const tabs = [['liste', 'Öğrenci listesi'], ['kayitlar', 'Kayıtlar'], ['tur', 'Tur yönetimi'], ['canli', 'Canlı masalar'], ['mesajlar', lastUnread ? `Mesajlar (${lastUnread})` : 'Mesajlar'], ['sonuclar', 'Sonuçlar']];
   const body = h('div', { class: 'tn-stack' });
   screen(h('div', { class: 'tn-row tn-between' }, h('h1', { text: 'Öğretmen' }), btn('Çıkış', teacherLogout, 'tn-btn tn-ghost tn-small')),
     h('nav', { class: 'tn-tabs', 'aria-label': 'Öğretmen bölümleri' }, tabs.map(([id, label]) => h('a', { href: `#ogretmen/${id}`, class: id === tab ? 'on' : '', 'aria-current': id === tab ? 'page' : null, text: label }))),
@@ -968,6 +1053,7 @@ async function teacher(tab) {
     else if (tab === 'kayitlar') await teacherEntries(body);
     else if (tab === 'tur') await teacherRound(body);
     else if (tab === 'canli') await teacherLive(body);
+    else if (tab === 'mesajlar') await teacherMessages(body);
     else await teacherResults(body);
   } catch (e) {
     if (e.status === 401) return teacherLogin();
@@ -1229,6 +1315,42 @@ function printPairings(d, withNames) {
   const done = () => { sheet.remove(); document.body.classList.remove('tn-printing'); window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done);
   window.print();
+}
+
+/* Öğrenci mesajları: en yeni yazan en üstte. Sekme açıkken gelen mesaj listeyi yeniler. */
+async function teacherMessages(body) {
+  const box = h('div', { class: 'tn-stack' });
+  body.append(box);
+  const drafts = {};
+  async function paint() {
+    if (!box.isConnected) { teacherMessagesRefresh = null; return; }
+    const d = await T.messages();
+    const unreadIds = d.threads.filter(t => t.unread).map(t => t.playerId);
+    if (!d.threads.length) { fill(box, h('p', { class: 'tn-note', text: 'Henüz mesaj yok. Öğrenciler maç ekranındaki "Hakem çağır" ya da kartlarındaki "Öğretmenine yaz" ile yazar.' })); return; }
+    fill(box, ...d.threads.map(t => {
+      const input = h('input', { class: 'tn-input', maxlength: '200', 'aria-label': `${t.name} için yanıt`, placeholder: 'Kısa yanıt yaz', value: drafts[t.playerId] || '' });
+      input.addEventListener('input', () => { drafts[t.playerId] = input.value; });
+      const err = h('p', { class: 'tn-error', role: 'alert' });
+      const send = async text => {
+        if (!String(text).trim()) { err.textContent = 'Yanıt boş olamaz.'; return; }
+        try { await T.reply(t.playerId, text); delete drafts[t.playerId]; await paint(); } catch (e) { err.textContent = e.message; }
+      };
+      const lastMatch = [...t.items].reverse().find(x => x.matchId);
+      return h('section', { class: `tn-card${t.unread ? ' tn-warn' : ''}` },
+        h('div', { class: 'tn-row tn-between' },
+          h('h2', { text: `${t.name} · ${t.section}${t.nickname ? ` (${t.nickname})` : ''}` }),
+          t.unread ? h('span', { class: 'tn-badge', text: `${t.unread} yeni` }) : null),
+        messageThread(t.items.slice(-8), { mineLabel: 'Öğrenci', teacherLabel: 'Sen' }),
+        lastMatch ? h('a', { href: `#mac-${lastMatch.matchId}`, text: `${lastMatch.table}. masaya git →` }) : null,
+        h('div', { class: 'tn-phrases' }, d.presets.map(p => btn(p, () => send(p), 'tn-chip'))),
+        h('div', { class: 'tn-row' }, input, btn('Gönder', () => send(input.value), 'tn-btn tn-primary tn-small')), err);
+    }));
+    // Ekranda görülen yeni mesajlar okundu sayılır.
+    for (const id of unreadIds) await T.readThread(id).catch(() => {});
+    lastUnread = 0;
+  }
+  teacherMessagesRefresh = () => paint().catch(() => {});
+  await paint();
 }
 
 async function teacherLive(body) {

@@ -788,6 +788,18 @@ test('CSV şifre ve okul numarası içermez', () => {
   assert.ok(!/numara|şifre|pin/i.test(csv));
 });
 
+/* ── Hakeme mesaj ── */
+const { validateMessage, cleanNote, MSG_KINDS } = await import('../core/tournament/messages.js');
+test('mesaj: hazır seçenek zorunlu; "Başka bir sorun" not ister; not temizlenir ve kısılır', () => {
+  assert.equal(validateMessage({}).code, 'BAD_KIND');
+  assert.equal(validateMessage({ kind: 'yok' }).code, 'BAD_KIND');
+  assert.equal(validateMessage({ kind: 'other', note: '   ' }).code, 'NOTE_REQUIRED');
+  const ok = validateMessage({ kind: 'no-show', note: '  rakibim\n\n yok\u202e ' });
+  assert.deepEqual([ok.ok, ok.kind.text, ok.note], [true, 'Rakibim gelmedi', 'rakibim yok']);
+  assert.equal(cleanNote('x'.repeat(500)).length, 200);
+  assert.ok(MSG_KINDS.some(k => k.match) && MSG_KINDS.some(k => !k.match), 'maç içi ve maç dışı seçenekler');
+});
+
 /* ── Hakem çağrısı bildirimi (Web Push) ── */
 const { encryptPayload, vapidHeader, vapidPublicKey, generateVapidJwk, cleanSubscription, isPushEndpoint, sendPush } = await import('../server/src/webpush.js');
 const { makeSubscriber, verifyVapid } = await import('../server/test/push-receiver.mjs');
