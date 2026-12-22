@@ -20,9 +20,9 @@
  * `resolve` verir.
  */
 import { BLACK, WHITE, opponent, colorName, createBoard, tryMove, commitMove, commitPass,
-  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-21.9';
+  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-21.10';
 import { createClock, startClock, chargeTurn, isFlagged, stopClock, pauseClock, resumeClock,
-  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-21.9';
+  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-21.10';
 
 export const PHASES = Object.freeze(['scheduled', 'playing', 'counting', 'review', 'finished']);
 export const RESULT_REASONS = Object.freeze(['score', 'resign', 'timeout', 'forfeit', 'referee']);
