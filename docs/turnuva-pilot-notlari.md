@@ -165,6 +165,17 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
 - Kartta rakibin listedeki adı + şubesi görünür (kullanıcı kararı). Panel adları açıp `POST /api/teacher/shown-names` ile gönderir; sunucu `shown` anahtarında sunucu anahtarıyla şifreli tutar.
 - SGF: `GET /api/teacher/games` (`?round=` / `?match=`; Worker yalnız bu yol için sorguyu iletir). Sonuçlar sekmesinde tur başına toplu dosya ve masa başına SGF; öğretmen maç ekranında "Bu oyunun SGF'sini indir". Hamlesiz masalar listelenmez. Kod: `core/tournament/sgf.js`. Öğrenci kartındaki Turlar listesinden yalnız kendi **bitmiş** oyununu indirir (`POST /api/sgf`; hükmen oyunlarda düğme yok, oyun sürerken 409).
 
+## 7g. 1. tur sonrası düzeltmeler (2026-12-25)
+
+1. turda masaların yaklaşık üçte birinde oyuncu gelmedi ve 15 "Rakibim gelmedi" mesajı geldi. Bu sürümde yapılanlar:
+
+- **Gelmeyen akışı.** Maç ekranını açan oyuncu saat başladıktan sonra da kendiliğinden "geldi" sayılır, hamle sırası rakipte olsa bile. Önceden sırası gelmeyen oyuncu hamle yapamadığı için yanlışlıkla "gelmeyen" yazılabiliyordu. Bekleyen oyuncu "Rakibin henüz gelmedi; süresi biterse sen kazanırsın" bildirimini görür. Sonuçta renk yerine "Kazandın! / Bu oyunu kaybettin" yazar.
+- **İkisi de kaybetti.** Karar ekranında üçüncü seçenek var: kazanan yok, hükmen, iki taraf 0 puan, SGF'de `RE[Void]`.
+- **Sonuç düzeltme.** Öğretmen bitmiş masanın maç ekranında "Sonucu düzelt" ile kazananı değiştirebilir ya da "ikisi de kaybetti" yapabilir. Kapanmış turda da çalışır, gerekçe zorunludur. Puan tablosu yeniden hesaplanır, yayınlanmış eşleşmeler değişmez. Turnuva `final` olunca düzeltme kapanır.
+- **Canlı masalar.** Üstte beş sayaç bulunur: oynanıyor, yardım, gelmeyen, bekliyor, bitti. Masalar şu gruplarda listelenir: Hemen bakın, Şu an oynanan, Saat başladı/oyuncu bekleniyor, Bekleyen, Biten. Her masada durum rozeti, iki oyuncunun "geldi" işareti ve saniye saniye işleyen saat görünür.
+- **Tur yönetimi.** Tur yayındayken "Eşleşme oluştur" yerine "N. tur yayında: X masa, Y biten" yazar. Sıradaki tur, turun kapanma durumuna göre belirlenir.
+- **Öğrenci kartı.** Galibiyet ve yenilgi sayısı, puan açıklaması, son turun sonucu ("Kazandın, rakibin gelmedi, 1 puan") ve sıradaki adım (saat seç / eşleşme bekleniyor) gösterilir.
+
 ## 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
 Tavsiye niteliğinde değerlendirildi. Uygulananlar:
 - Terimler: "Turnuvaya kayıt ol", "Oyuncu girişi", "Oyuncu kartım",

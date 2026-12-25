@@ -14,12 +14,12 @@
  * gönderir, geri sayım ekranda yapılır.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf } from '../../core/tournament/match.js?v=2026-12-21.10';
-import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-21.10';
-import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-21.10';
-import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-21.10';
-import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-21.10';
-import { json, fail } from './http.js?v=2026-12-21.10';
+import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf, correctResult, resultView } from '../../core/tournament/match.js?v=2026-12-21.11';
+import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-21.11';
+import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-21.11';
+import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-21.11';
+import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-21.11';
+import { json, fail } from './http.js?v=2026-12-21.11';
 
 const REPORT_RETRY_MS = 10000;
 
@@ -53,6 +53,7 @@ export class MatchObject extends DurableObject {
     if (!this.match) return fail(404, 'NO_MATCH');
     // Yalnız turnuva nesnesinden gelir: Worker bu yolu dışarıya iletmez.
     if (path === '/reschedule' && request.method === 'POST') return this.reschedule(await request.json(), now);
+    if (path === '/correct' && request.method === 'POST') return this.correct(await request.json(), now);
     if (path === '/record') { const m = this.match; return json({ phase: m.phase, moves: m.moves.map(({ color, x, y, pass }) => ({ color, x, y, pass: Boolean(pass) })), result: m.result, startedAt: m.startedAt, scheduledAt: m.scheduledAt }); }
 
     if (request.headers.get('Upgrade') === 'websocket') return this.upgrade(actor, request.headers.get('x-ws-protocol'));
@@ -103,6 +104,14 @@ export class MatchObject extends DurableObject {
     this.meta.noShow = null;
     await this.afterChange(now);
     return json({ ok: true });
+  }
+
+  /** Öğretmenin sonuç düzeltmesi: maç ekranı ve canlı liste yeni sonucu gösterir; kayıt turnuvaya döner. */
+  async correct({ winner, reason, note }, now) {
+    const r = correctResult(this.match, { winner, reason, note }, now);
+    if (!r.ok) return json(r, 409);
+    await this.afterChange(now);
+    return json({ ok: true, record: resultRecord(this.match) });
   }
 
   colorFor(actor) {
@@ -262,7 +271,7 @@ export class MatchObject extends DurableObject {
       ready: { black: m.ready[BLACK], white: m.ready[WHITE] },
       referee: m.referee,
       noShow: this.meta.noShow,
-      result: m.result ? { winner: colorName(m.result.winner), reason: m.result.reason, score: m.result.score || null } : null,
+      result: resultView(m.result),
       updatedAt: now,
     };
   }

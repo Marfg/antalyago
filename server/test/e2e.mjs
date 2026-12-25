@@ -628,8 +628,61 @@ async function timeDealChecks(roundNo, base) {
   assert.equal(c2.timeDeal.canPropose, false);
 }
 
-await step('1. tur kapanır; 2–5. turlar taslak → yayın → sonuç → kapanış (3. turda ortak saat teklifi)', async () => {
+await step('ikisi de gelmedi kararı ve kapanmış turda sonuç düzeltme; canlı liste tur durumunu bildirir', async () => {
+  let live = (await get('/api/teacher/live', { token: teacher })).data;
+  assert.equal(live.roundStatus, 'published');
+  const open = live.tables.filter(x => x.round === 1 && x.summary?.phase !== 'finished');
+  assert.ok(open.length >= 2);
+  const [a, b] = open;
+  const seat = async (t, color) => {
+    for (const st of students) {
+      const tok = tokens.get(st.schoolNo);
+      const me = (await get('/api/me', { token: tok })).data;
+      if (me.next?.matchId === t.matchId && me.next.color === color) return tok;
+    }
+    return null;
+  };
+  const aB = await seat(a, 'black'), aW = await seat(a, 'white'), bB = await seat(b, 'black'), bW = await seat(b, 'white');
+  const bad = await post(`/api/match/${a.matchId}/command`, { type: 'resolve', reason: 'referee', winner: 0, note: 'x' }, { token: teacher });
+  assert.equal(bad.status, 409);
+  const r = await post(`/api/match/${a.matchId}/command`, { type: 'resolve', reason: 'forfeit', winner: 0, note: 'İkisi de gelmedi' }, { token: teacher });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  await sleep(300);
+  for (const tok of [aB, aW]) {
+    const me = (await get('/api/me', { token: tok })).data;
+    const h1 = me.history.find(x => x.round === 1);
+    assert.equal(h1.result.bothLost, true);
+    assert.equal(h1.result.won, false);
+    assert.equal(me.points, 0);
+    assert.equal(me.record.losses, 1);
+  }
+  live = (await get('/api/teacher/live', { token: teacher })).data;
+  assert.equal(live.tables.find(x => x.matchId === a.matchId).summary.result.winner, null);
   await finishRound(1);
+  live = (await get('/api/teacher/live', { token: teacher })).data;
+  assert.equal(live.roundStatus, 'closed');
+  // Kapanmış turda düzeltme: b masası "ikisi de kaybetti" olur, a masası Beyaz'a verilir.
+  const pts = async tok => (await get('/api/me', { token: tok })).data.points;
+  const bWinner = (await pts(bB)) === 1 ? bB : bW;
+  assert.equal((await post('/api/teacher/result-correct', { matchId: b.matchId, winner: 'none', note: 'x' }, { token: bB })).status, 403);
+  assert.equal((await post('/api/teacher/result-correct', { matchId: b.matchId, winner: 'none', note: '' }, { token: teacher })).status, 400);
+  const c1 = await post('/api/teacher/result-correct', { matchId: b.matchId, winner: 'none', note: 'İkisi de gelmemişti' }, { token: teacher });
+  assert.equal(c1.status, 200, JSON.stringify(c1.data));
+  assert.equal(await pts(bWinner), 0);
+  const c2 = await post('/api/teacher/result-correct', { matchId: a.matchId, winner: 'white', reason: 'forfeit', note: 'Beyaz gelmişti' }, { token: teacher });
+  assert.equal(c2.status, 200, JSON.stringify(c2.data));
+  await sleep(300);
+  assert.equal(await pts(aW), 1);
+  assert.equal(await pts(aB), 0);
+  const view = (await get(`/api/match/${a.matchId}/view`, { token: aW })).data;
+  assert.equal(view.result.winner, 'white');
+  assert.equal(view.result.corrected, true);
+  live = (await get('/api/teacher/live', { token: teacher })).data;
+  assert.equal(live.tables.find(x => x.matchId === b.matchId).summary.result.winner, null);
+  assert.equal((await post('/api/teacher/close', { round: 1 }, { token: teacher })).status, 409, 'kapanmış tur yeniden kapanmaz');
+});
+
+await step('2–5. turlar taslak → yayın → sonuç → kapanış (3. turda ortak saat teklifi)', async () => {
   for (let r = 2; r <= 5; r++) {
     let base = 0;
     if (r >= 3) {

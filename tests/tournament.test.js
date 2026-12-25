@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { SECTIONS, createTournamentConfig } from '../core/tournament/config.js';
 import { BLACK, WHITE, createBoard, tryMove, commitMove, areaScore, decideByScore, positionKey, pointOf, countingIssues } from '../core/tournament/rules.js';
 import { createClock, startClock, chargeTurn } from '../core/tournament/clock.js';
-import { createMatch, applyCommand, tick, publicView, rebuildBoard, resultRecord, nextAlarm } from '../core/tournament/match.js';
+import { createMatch, applyCommand, tick, publicView, rebuildBoard, resultRecord, nextAlarm, correctResult } from '../core/tournament/match.js';
 import { maxWeightMatching } from '../core/tournament/matching.js';
 import { pairRound, buildHistory, checkFeasibility, seededRandom } from '../core/tournament/pairing.js';
 import { computeStandings, standingsCsv } from '../core/tournament/standings.js';
@@ -897,6 +897,50 @@ test('SGF: başlık, hamleler, pas, sonuç ve kaçış', () => {
   assert.equal(SG.sgfResult(null), null);
   assert.ok(!SG.toSgf({ rules, round: 1, table: 1 }).includes('RE['));
   assert.equal(SG.fileSlug('Şükrü Öğüt'), 'sukru-ogut');
+});
+
+test('ikisi de gelmedi: öğretmen "ikisi de kaybetti" der, kimse puan almaz', () => {
+  const m = newMatch();
+  tick(m, T0 + 1);
+  assert.equal(applyCommand(m, { type: 'resolve', actor: TEACHER, winner: 0, reason: 'referee', note: 'x' }, T0 + 2).reason, 'INVALID_WINNER');
+  assert.ok(applyCommand(m, { type: 'resolve', actor: TEACHER, winner: 0, reason: 'forfeit', note: 'İkisi de gelmedi' }, T0 + 3).ok);
+  assert.equal(publicView(m, 'pub', T0 + 4).result.winner, null);
+  const rec = resultRecord(m);
+  assert.equal(rec.winnerId, null);
+  assert.equal(rec.played, false);
+  const table = computeStandings(['pB', 'pW', 'pX'], [rec]);
+  const row = id => table.find(r => r.id === id);
+  assert.equal(row('pB').points, 0); assert.equal(row('pB').losses, 1);
+  assert.equal(row('pW').points, 0); assert.equal(row('pW').losses, 1);
+  assert.equal(SG.sgfResult({ winner: 0, reason: 'forfeit' }), 'Void');
+});
+
+test('sonuç düzeltme: bitmiş maçta kazanan değişir, puan tablosu yeni kayıttan hesaplanır', () => {
+  const t = createTournament(config);
+  const ps = students(2);
+  const ids = ps.map(p => p.id);
+  draftRound(t, { participants: ps, seed: 1, now: 1 });
+  const r1 = publishRound(t, 1, 1, { now: 2 });
+  const mt = r1.matches[0];
+  const m = createMatch({ id: mt.id, round: 1, table: mt.table, blackId: mt.blackId, whiteId: mt.whiteId, scheduledAt: T0, rules: config.rules });
+  tick(m, T0 + 1);
+  assert.equal(correctResult(m, { winner: 0, reason: 'forfeit', note: 'x' }, T0 + 2).reason, 'NOT_FINISHED');
+  applyCommand(m, { type: 'resolve', actor: TEACHER, winner: 1, reason: 'forfeit', note: 'Siyah yanlışlıkla' }, T0 + 3);
+  assert.ok(recordResult(t, resultRecord(m)).ok);
+  closeRound(t, 1, { now: 4, playerIds: ids });
+  assert.equal(currentStandings(t, ids).find(r => r.id === mt.blackId).points, 1);
+  assert.equal(correctResult(m, { winner: 0, reason: 'forfeit' }, T0 + 5).reason, 'NOTE_REQUIRED');
+  assert.equal(correctResult(m, { winner: 0, reason: 'referee', note: 'x' }, T0 + 5).reason, 'INVALID_REASON');
+  const v0 = m.version;
+  assert.ok(correctResult(m, { winner: 0, reason: 'forfeit', note: 'İkisi de gelmemişti' }, T0 + 6).ok);
+  assert.ok(m.version > v0);
+  assert.equal(m.result.corrected, true);
+  assert.deepEqual(m.result.before, { winner: 1, reason: 'forfeit' });
+  assert.equal(publicView(m, 'pub', T0 + 7).result.corrected, true);
+  assert.ok(applyCorrection(t, resultRecord(m), { note: 'İkisi de gelmemişti', now: 8 }).ok);
+  for (const id of ids) assert.equal(currentStandings(t, ids).find(r => r.id === id).points, 0);
+  // Maç nesnesinden aynı sürümle gelen rapor ikinci kez yazmaz.
+  assert.ok(recordResult(t, resultRecord(m)).duplicate);
 });
 
 await Promise.all(pending);

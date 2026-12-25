@@ -116,6 +116,7 @@ export function createClient(base = apiBase()) {
       reply: (playerId, text) => post('/api/teacher/messages-reply', { playerId, text }),
       readThread: playerId => post('/api/teacher/messages-read', { playerId }),
       matchTime: (matchId, day, time) => post('/api/teacher/match-time', { matchId, day, time }),
+      correctResult: (matchId, winner, reason, note) => post('/api/teacher/result-correct', { matchId, winner, reason, note }),
       saveAllowlist: (entries, mode) => post('/api/teacher/allowlist', { entries, mode }),
       addNameChecks: entries => post('/api/teacher/allowlist-checks', { entries }),
       shownNames: entries => post('/api/teacher/shown-names', { entries }),

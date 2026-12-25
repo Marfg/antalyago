@@ -20,9 +20,9 @@
  * `resolve` verir.
  */
 import { BLACK, WHITE, opponent, colorName, createBoard, tryMove, commitMove, commitPass,
-  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-21.10';
+  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-21.11';
 import { createClock, startClock, chargeTurn, isFlagged, stopClock, pauseClock, resumeClock,
-  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-21.10';
+  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-21.11';
 
 export const PHASES = Object.freeze(['scheduled', 'playing', 'counting', 'review', 'finished']);
 export const RESULT_REASONS = Object.freeze(['score', 'resign', 'timeout', 'forfeit', 'referee']);
@@ -276,11 +276,33 @@ const handlers = {
       finish(match, now, { winner: s.winner, reason: 'referee', score: { black: s.black, white: s.white, margin: s.margin }, note });
       return ok();
     }
+    // İki oyuncu da gelmediyse öğretmen "ikisi de kaybetti" diyebilir: kazanan yok, yalnız hükmen.
+    if (winner === 0 && reason === 'forfeit') { finish(match, now, { winner: 0, reason, note }); return ok(); }
     if (winner !== BLACK && winner !== WHITE) return no('INVALID_WINNER');
     finish(match, now, { winner, reason, note });
     return ok();
   },
 };
+
+/**
+ * Kesinleşmiş sonucun öğretmen düzeltmesi (turnuva nesnesinden gelir, oyuncu komutu değildir).
+ * winner: BLACK, WHITE ya da 0 (ikisi de kaybetti; yalnız hükmen). Tahta ve hamleler değişmez.
+ */
+export function correctResult(match, { winner, reason, note }, now) {
+  if (match.phase !== 'finished') return no('NOT_FINISHED');
+  if (!note) return no('NOTE_REQUIRED');
+  if (![BLACK, WHITE, 0].includes(winner)) return no('INVALID_WINNER');
+  if (!['referee', 'forfeit'].includes(reason)) return no('INVALID_REASON');
+  if (winner === 0 && reason !== 'forfeit') return no('INVALID_REASON');
+  const before = { winner: match.result?.winner, reason: match.result?.reason };
+  const keepScore = before.winner === winner && match.result?.score;
+  match.result = { winner, reason, note, corrected: true, before, at: now, ...(keepScore ? { score: match.result.score } : {}) };
+  bump(match);
+  return ok();
+}
+
+/** Ekrana giden sonuç: kazanan renk adı, "ikisi de kaybetti"de null. */
+export const resultView = r => (r ? { winner: r.winner ? colorName(r.winner) : null, reason: r.reason, score: r.score || null, corrected: Boolean(r.corrected) } : null);
 
 const PLAYER_COMMANDS = new Set(['ready', 'play', 'pass', 'resign', 'markDead', 'confirmScore', 'resumePlay', 'disputeScore', 'callReferee']);
 const TEACHER_COMMANDS = new Set(['pause', 'resume', 'adjustTime', 'resolve', 'resumeGame']);
@@ -359,7 +381,7 @@ export function resultRecord(match) {
     version: match.version,
     blackId: match.players[BLACK],
     whiteId: match.players[WHITE],
-    winnerId: match.players[r.winner],
+    winnerId: r.winner ? match.players[r.winner] : null,
     reason: r.reason,
     played: r.reason !== 'forfeit',
   };
@@ -386,8 +408,6 @@ export function publicView(match, publicId, now) {
       white: remainingAt(match.clock, WHITE, now),
       running: match.clock.running ? colorName(match.clock.running) : null,
     },
-    result: match.result
-      ? { winner: colorName(match.result.winner), reason: match.result.reason, score: match.result.score || null }
-      : null,
+    result: resultView(match.result),
   };
 }
