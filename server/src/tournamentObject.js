@@ -13,18 +13,18 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.10';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.10';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors } from '../../core/tournament/rounds.js?v=2026-12-21.10';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.10';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.10';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.10';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.10';
-import { json, fail, readJson } from './http.js?v=2026-12-21.10';
-import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.10';
-import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.10';
-import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.10';
-import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.10';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.11';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.11';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors, applyCorrection } from '../../core/tournament/rounds.js?v=2026-12-21.11';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.11';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.11';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.11';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.11';
+import { json, fail, readJson } from './http.js?v=2026-12-21.11';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.11';
+import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.11';
+import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.11';
+import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.11';
 
 /** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
 const ALERT_TEXT = reason => {
@@ -478,7 +478,7 @@ export class TournamentObject extends DurableObject {
         confirmed: Boolean(info?.confirmed?.[color]),
         phase: info?.summary?.phase || 'scheduled',
         timeDeal: info && !res ? this.dealFor(info, color, now) : null,
-        result: res ? { won: res.winnerId === playerId, reason: res.reason } : null,
+        result: res ? { won: res.winnerId === playerId, bothLost: res.winnerId == null, reason: res.reason, noShow: Boolean(info?.summary?.noShow?.missing?.includes(color === 'black' ? 'white' : 'black')) } : null,
       };
       history.push(item);
       if (!res) next = item;
@@ -491,6 +491,7 @@ export class TournamentObject extends DurableObject {
       section: e.section, nickname: e.nickname, avatarEditable: !this.t.rulesLocked, unreadMessages: this.unreadForPlayer(playerId),
       round: { current: rounds.length ? roundNo : 0, total: this.cfg.rules.rounds },
       points: st?.points ?? 0,
+      record: { wins: st?.wins ?? 0, losses: st?.losses ?? 0, byes: st?.byes ?? 0 },
       // Saati açılmış her tur listelenir; öğrenci yeni turun saatlerini kartından seçer.
       availability: Object.fromEntries([...new Set([...Object.keys(avail), ...Object.keys(this.slots).filter(r => (this.slots[r] || []).length)])]
         .map(Number).filter(r => r >= 1 && r <= this.cfg.rules.slotRounds).sort((a, b) => a - b)
@@ -567,6 +568,29 @@ export class TournamentObject extends DurableObject {
   }
 
   /** Kesinleşen saati maç masasına yazar; masa başlamışsa saat değişmez. */
+  /**
+   * Kesinleşmiş sonucu düzeltir (kapanmış turda da). winner: black | white | none (ikisi de kaybetti).
+   * Önce maç nesnesi güncellenir; puan tablosu onun yeni kaydından yeniden hesaplanır.
+   */
+  async correctResult(body, now) {
+    const mt = this.matches[body?.matchId];
+    if (!mt) return fail(404, 'NO_MATCH');
+    if (!this.t.results.has(body.matchId)) return fail(409, 'NOT_FINISHED', { message: 'Bu maç henüz bitmedi; karar maç ekranından verilir.' });
+    const winner = { black: 1, white: 2, none: 0 }[body.winner];
+    if (winner === undefined) return fail(400, 'INVALID_WINNER');
+    const note = String(body.note || '').trim().slice(0, 200);
+    if (!note) return fail(400, 'NOTE_REQUIRED', { message: 'Düzeltmenin nedenini kısaca yazın.' });
+    const reason = winner === 0 ? 'forfeit' : body.reason === 'forfeit' ? 'forfeit' : 'referee';
+    const res = await this.env.MATCH.get(this.env.MATCH.idFromName(body.matchId)).fetch('https://do/correct', { method: 'POST', body: JSON.stringify({ winner, reason, note }) }).catch(() => null);
+    if (!res?.ok) return fail(409, 'CORRECT_FAILED', { message: 'Sonuç düzeltilemedi. Bir daha deneyin.' });
+    const { record } = await res.json();
+    const r = applyCorrection(this.t, record, { note, now });
+    if (!r.ok) return fail(409, r.reason, { message: r.reason === 'TOURNAMENT_FINAL' ? 'Turnuva bitti; sonuç artık değişmez.' : 'Sonuç düzeltilemedi.' });
+    if (mt.summary) mt.summary = { ...mt.summary, result: { winner: winner ? (winner === 1 ? 'black' : 'white') : null, reason, score: null, corrected: true } };
+    await this.saveCore();
+    return json({ ok: true });
+  }
+
   async applyTime(matchId, startsAt, now) {
     const m = this.matches[matchId];
     const stub = this.env.MATCH.get(this.env.MATCH.idFromName(matchId));
@@ -739,6 +763,7 @@ export class TournamentObject extends DurableObject {
       }
       case 'POST publish': return this.publish(body, now);
       case 'GET live': return json(this.teacherLive(now, nameOf));
+      case 'POST result-correct': return this.correctResult(body, now);
       case 'POST match-time': {
         const mt = this.matches[body.matchId];
         if (!mt) return fail(404, 'NO_MATCH');
@@ -840,7 +865,7 @@ export class TournamentObject extends DurableObject {
     const black = who(m.blackId), white = who(m.whiteId);
     return {
       matchId: id, round: m.round, table: m.table, phase: r.phase, moves: r.moves.length, black, white,
-      result: r.result ? { winner: r.result.winner === 1 ? 'black' : 'white', reason: r.result.reason } : null,
+      result: r.result ? { winner: r.result.winner ? (r.result.winner === 1 ? 'black' : 'white') : null, reason: r.result.reason } : null,
       file: `tur${m.round}-masa${m.table}-${fileSlug(black.name)}-${fileSlug(white.name)}.sgf`,
       sgf: toSgf({ moves: r.moves, result: r.result, black, white, rules: this.cfg.rules, round: m.round, table: m.table, date: r.startedAt || r.scheduledAt }),
     };
@@ -971,7 +996,8 @@ export class TournamentObject extends DurableObject {
     const cur = rows.filter(r => r.round === current).sort((a, b) => rank(a.summary) - rank(b.summary) || a.table - b.table);
     const count = ph => cur.filter(r => (r.summary?.phase || 'scheduled') === ph).length;
     return {
-      serverNow: now, round: current, status: this.t.status,
+      serverNow: now, round: current, status: this.t.status, roundStatus: this.t.rounds.find(x => x.no === current)?.status || null,
+      draftRound: this.t.rounds.find(x => x.status === 'draft')?.no || null,
       counts: { waiting: count('scheduled'), playing: count('playing'), counting: count('counting') + count('review'), referee: cur.filter(r => r.summary?.referee?.requested && r.summary.phase !== 'finished').length, finished: count('finished') },
       tables: cur,
       unpaired: (this.t.rounds.find(x => x.no === current)?.unpaired || []).map(id => nameOf(id)),

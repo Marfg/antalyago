@@ -317,7 +317,8 @@ await test('öğretmen eşleşmeyi gerçek adlarla görür ve yayınlar', async 
   assert(await page.locator('table.tn-table tbody tr').count() === 2, 'iki masa beklenirdi');
   await page.locator('table.tn-table', { hasText: `${CAN.name} (${CAN.section})` }).waitFor();
   await button(page, '1. turu yayınla').click();
-  await page.getByText(/1\. tur · bekleyen/).waitFor();
+  await page.getByText('1. tur · yayında').waitFor();
+  assert(await page.locator('.tn-stats .tn-stat').count() === 5, 'beş sayaç kartı');
   // Okul panosu çıktısı: yazdırma görünümünde yalnız eşleşme tablosu kalır.
   await page.evaluate(() => { window.print = () => {}; });
   await button(page, '🖨 Panoya yazdır (adlarla)').click();
@@ -330,6 +331,15 @@ await test('öğretmen eşleşmeyi gerçek adlarla görür ve yayınlar', async 
   assert(await page.locator('.tn-print').count() === 0, 'çıktı sonrası temizlenir');
   assert(await page.locator('a.tn-tablecard').count() === 2, 'canlı listede iki masa olmalı');
   await page.locator('a.tn-tablecard', { hasText: CAN.name }).waitFor();
+  assert(await page.locator('a.tn-tablecard .tn-stbadge', { hasText: 'Bekliyor' }).count() === 2, 'iki masa da Bekliyor rozetli');
+  await page.locator('a.tn-tablecard .tn-presence').first().waitFor();
+  // Tur yayındayken Tur yönetimi yeni eşleşme önermez.
+  await page.getByRole('link', { name: 'Tur yönetimi' }).click();
+  await page.getByRole('heading', { name: '1. tur yayında' }).waitFor();
+  assert(await button(page, 'Eşleşme oluştur').count() === 0, 'yayındaki turda eşleşme düğmesi olmamalı');
+  await shot(page, '4b-tur-yayinda');
+  await page.getByRole('link', { name: 'Canlı masalar', exact: true }).click();
+  await page.getByText('1. tur · yayında').waitFor();
 });
 
 let table, canColor, rival, rivalPlayer;
@@ -418,7 +428,13 @@ await test('girişsiz izleyici masayı canlı izler; ad, takma ad ve sohbet gör
 
 await test('öğretmenin maç ekranında gerçek ad ve şube görünür', async () => {
   const { page } = teacher;
-  await page.locator('a.tn-tablecard', { hasText: `Masa ${table.table}` }).click();
+  // Canlı liste: oynanan masa rozetli, iki oyuncu "geldi", saat işler; diğer masada kimse yok.
+  const live = page.locator('a.tn-tablecard', { hasText: `Masa ${table.table}` });
+  await live.locator('.tn-stbadge-live').waitFor();
+  assert(await live.locator('.tn-presence.tn-here').count() === 2, 'iki oyuncu da geldi görünmeli');
+  await live.locator('.tn-clocksm.tn-run').waitFor();
+  await shot(page, '4c-canli-oynaniyor');
+  await live.click();
   await page.getByRole('heading', { name: 'Hamle inceleme' }).waitFor();
   const blackEntry = ALL.find(s => s.name === table.black);
   await page.getByText(`${blackEntry.name} · ${blackEntry.section} (${table.blackNick})`).waitFor();
@@ -522,10 +538,14 @@ await test('iki taraf onaylayınca sonuç karta ve öğretmene düşer', async (
   await button(black, 'Sayımı onayla').click();
   await white.getByText('Onay: Siyah ✓ · Beyaz —').waitFor();
   await button(white, 'Sayımı onayla').click();
-  for (const p of [black, white]) await p.getByText(/kazandı \(sayımla\)/).waitFor();
+  for (const p of [black, white]) await p.getByText(/(Kazandın! |Bu oyunu kaybettin )\((Siyah|Beyaz) oynadın · sayımla\)/).waitFor();
   await teacher.page.getByText(/kazandı \(sayımla\)/).first().waitFor();
   await button(can.page, 'Oyuncu kartıma dön').click();
   await can.page.getByText(/1\. tur: (Siyah|Beyaz), rakip .+ — (kazandın|kaybettin) \(sayımla\)/).waitFor();
+  await can.page.getByText(/^(1 galibiyet · 0 yenilgi|0 galibiyet · 1 yenilgi)$/).waitFor();
+  await can.page.getByText(/^1\. tur: (🎉 Kazandın!|bu oyunu kaybettin)/).waitFor();
+  await can.page.getByText('Puan nasıl hesaplanır?', { exact: false }).waitFor();
+  await shot(can.page, '9b-kart-sonuc');
   assert(await can.page.locator('.tn-chat').count() === 0, 'kartta sohbet kalmamalı');
   // Kart: maç dışı mesaj; maça özgü seçenekler görünmez.
   await button(can.page, '✉️ Öğretmenine yaz').click();

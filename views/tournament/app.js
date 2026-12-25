@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.10';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.10';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.10';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.10';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.10';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.10';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.10';
-import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.10';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.10';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.11';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.11';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.11';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.11';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.11';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.11';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.11';
+import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.11';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.11';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -109,6 +109,21 @@ const turnTr = c => (c === 'black' ? "Sıra Siyah'ta." : "Sıra Beyaz'da.");
 const num = n => String(n).replace('.', ',');
 const scoreTr = sc => (sc ? ` · Siyah ${num(sc.black)} – Beyaz ${num(sc.white)}` : '');
 const reasonTr = { score: 'sayımla', resign: 'terkle', timeout: 'süreyle', forfeit: 'hükmen', referee: 'hakem kararıyla' };
+/** Öğretmen ve izleyici için sonuç: "Siyah kazandı (süreyle)" ya da "İkisi de kaybetti (hükmen)". */
+const resultTr = r => (!r ? '' : `${r.winner ? `${colorTr(r.winner)} kazandı (${reasonTr[r.reason] || r.reason})` : 'İkisi de kaybetti (hükmen)'}${r.corrected ? ' · düzeltildi' : ''}`);
+const otherColor = c => (c === 'black' ? 'white' : 'black');
+/** Oyuncunun kendi gözünden sonuç: renk yerine "kazandın / kaybettin". */
+function myResultTr(v, me) {
+  const r = v.result;
+  if (!r.winner) return 'İkiniz de kaybettiniz (hükmen): ikiniz de maça gelmediniz.';
+  const absent = v.ready && !v.ready[otherColor(me)] && !v.moves.some(m => m.color === otherColor(me));
+  if (r.winner === me) {
+    return absent && (r.reason === 'timeout' || r.reason === 'forfeit' || r.reason === 'referee')
+      ? `🎉 Kazandın! Rakibin maça gelmedi (${reasonTr[r.reason] || r.reason}). Bu galibiyet sana 1 puan kazandırdı.`
+      : `🎉 Kazandın! (${colorTr(me)} oynadın · ${reasonTr[r.reason] || r.reason})${scoreTr(r.score)}. Bu galibiyet sana 1 puan kazandırdı.`;
+  }
+  return `Bu oyunu kaybettin (${colorTr(me)} oynadın · ${reasonTr[r.reason] || r.reason})${scoreTr(r.score)}. Sonraki turda yeni bir rakiple oynayacaksın.`;
+}
 const helpTr = r => ({ NO_SHOW_BOTH: 'iki oyuncu da gelmedi, saat durdu', REPETITION: 'tekrar eden konum' }[r]
   || (r.startsWith('DISPUTE_') ? `${colorTr(r.slice(8).toLowerCase())} sayıma itiraz etti`
     : r.startsWith('HELP_') ? `${colorTr(r.slice(5).toLowerCase())} hakem çağırdı` : r));
@@ -675,10 +690,17 @@ async function card() {
       '');
   } else {
     const last = me.history.at(-1);
+    const nextNo = (last?.round || 0) + 1;
+    const nextAvail = me.availability[nextNo];
+    const step = !me.round.current ? 'Eşleşmeler yayınlanınca masan ve rengin burada görünecek.'
+      : nextAvail && nextAvail.editable && !nextAvail.slots.length && !nextAvail.noneFit ? `${nextNo}. turun günleri açıldı. Önce aşağıdan oynayabileceğin saatleri seç; eşleşmen ondan sonra yayınlanır.`
+      : nextAvail && (nextAvail.slots.length || nextAvail.noneFit) ? `${nextNo}. tur saatlerini seçtin ✓ Öğretmen eşleşmeyi yayınlayınca masan, rengin ve rakibin burada görünecek.`
+      : `${nextNo}. turun günleri açılınca saatlerini seçeceksin; eşleşme ondan sonra yayınlanır.`;
     nextBox.append(h('h2', { text: 'Sıradaki adım' }),
-      h('p', { text: last?.bye ? `${last.round}. turda bay geçtin: 1 puan aldın. Bay turu eşitlik hesabına rakip puanı eklemez.`
-        : last?.unpaired ? `${last.round}. turda ortak saat bulunamadı. Öğretmenin yeni saat önerecek; puanın değişmedi.`
-        : me.round.current ? 'Sonraki turun eşleşmesi yayınlanınca burada görünecek.' : 'Eşleşmeler yayınlanınca masan ve rengin burada görünecek.' }));
+      last?.result ? lastResultBox(last) : null,
+      last?.bye ? h('p', { text: `${last.round}. turda bay geçtin: 1 puan aldın. Bay turu eşitlik hesabına rakip puanı eklemez.` })
+        : last?.unpaired ? h('p', { text: `${last.round}. turda ortak saat bulunamadı. Öğretmenin yeni saat önerecek; puanın değişmedi.` }) : null,
+      h('p', { class: 'tn-big-text', text: step }));
   }
   const missing = Object.entries(me.availability).filter(([, a]) => a.editable && !a.noneFit && !a.slots.length).map(([r]) => r);
   const redo = Object.entries(me.availability).filter(([, a]) => a.needsUpdate);
@@ -710,7 +732,7 @@ async function card() {
   const hist = h('section', { class: 'tn-card' }, h('h2', { text: 'Turlar' }),
     me.history.length ? h('ol', { class: 'tn-history' }, me.history.map(x => h('li', {},
       x.bye ? `${x.round}. tur: bay, 1 puan` : x.unpaired ? `${x.round}. tur: eşleşme yok` :
-        `${x.round}. tur: ${colorTr(x.color)}, rakip ${x.opponent}${x.opponentName ? ` (${x.opponentName})` : ''}${x.result ? ` — ${x.result.won ? 'kazandın' : 'kaybettin'} (${reasonTr[x.result.reason] || x.result.reason})` : ` — ${phaseTr[x.phase] || ''}`}`,
+        `${x.round}. tur: ${colorTr(x.color)}, rakip ${x.opponent}${x.opponentName ? ` (${x.opponentName})` : ''}${x.result ? ` — ${historyResult(x.result)}` : ` — ${phaseTr[x.phase] || ''}`}`,
       x.result && x.result.reason !== 'forfeit' ? btn('SGF indir', async ev => {
         try { const g = await api.gameSgf(x.matchId); saveText(g.sgf, g.file); } catch (e) { ev.target.after(h('span', { class: 'tn-error', text: ` ${e.message}` })); }
       }, 'tn-btn tn-small tn-ghost tn-sgfbtn') : null))) : h('p', { class: 'tn-note', text: 'Henüz oyun yok.' }),
@@ -720,10 +742,28 @@ async function card() {
       h('div', { class: 'tn-row' }, avatar(h, me.nickname, 'lg'),
         h('div', {}, h('h1', { text: myName.read() || me.nickname }), h('p', { class: 'tn-note', text: `${me.section} · turnuva adın: ${me.nickname}` }),
           me.avatarEditable ? btn('Avatarımı değiştir', () => changeAvatarView(me), 'tn-link') : null)),
-      h('div', { class: 'tn-score' }, h('span', { text: `${me.round.current}/${me.round.total} tur` }), h('b', { text: `${me.points} puan` }))),
+      h('div', { class: 'tn-score' }, h('span', { text: `${me.round.current}/${me.round.total} tur` }), h('b', { text: `${me.points} puan` }),
+        h('span', { class: 'tn-note', text: `${me.record?.wins ?? 0} galibiyet · ${me.record?.losses ?? 0} yenilgi${me.record?.byes ? ` · ${me.record.byes} bay` : ''}` }))),
+    h('p', { class: 'tn-note tn-pointsnote', text: 'Puan nasıl hesaplanır? Her galibiyet 1 puan, yenilgi 0 puan. Bay geçen de 1 puan alır. Sıralama turnuva sonunda puana göre yapılır.' }),
     ...(me.unreadMessages ? [msgBox, nextBox, availBox, hist] : [nextBox, availBox, hist, msgBox]),
     btn('Çıkış yap', async () => { await api.logout(); go(''); }, 'tn-btn tn-ghost'),
     h('p', { class: 'tn-note', text: 'Ortak bir cihazdaysan çıkış yapmayı unutma.' }));
+}
+
+/** Turlar listesinde kısa sonuç. */
+function historyResult(r) {
+  if (r.bothLost) return 'ikiniz de kaybettiniz (ikiniz de gelmediniz)';
+  if (r.won) return r.noShow ? 'kazandın (rakibin gelmedi) · +1 puan' : `kazandın (${reasonTr[r.reason] || r.reason}) · +1 puan`;
+  return `kaybettin (${reasonTr[r.reason] || r.reason})`;
+}
+
+/** Turlar arasında kartın başında son maçın sonucu. */
+function lastResultBox(x) {
+  const r = x.result;
+  const text = r.bothLost ? `${x.round}. tur: ikiniz de maça gelmediniz; iki taraf da puan almadı.`
+    : r.won ? `${x.round}. tur: 🎉 Kazandın! ${r.noShow ? 'Rakibin maça gelmedi.' : `(${reasonTr[r.reason] || r.reason})`} 1 puan aldın.`
+      : `${x.round}. tur: bu oyunu kaybettin (${reasonTr[r.reason] || r.reason}). Puanın değişmedi.`;
+  return h('p', { class: `tn-lastresult ${r.won ? 'tn-ok' : ''}`, role: 'status', text });
 }
 
 function changeAvatarView(me) {
@@ -817,6 +857,7 @@ async function match(matchId) {
   status.after(repliesSlot);
 
   const isTeacher = session.read()?.role === 'teacher';
+  let autoReady = false;
   const cmd = async (type, args = {}) => {
     if (busy) return;
     busy = true; err.textContent = '';
@@ -865,7 +906,7 @@ async function match(matchId) {
       : v.phase === 'playing' ? (v.paused ? 'Öğretmen maçı duraklattı.' : myTurn ? `Sıra sende (${colorTr(me)}).` : turnTr(v.toPlay))
       : v.phase === 'counting' ? 'Sayım: ölü taşlara dokunarak işaretleyin, sonra ikiniz de onaylayın.'
       : v.phase === 'review' ? 'Hakem bekleniyor. Öğretmen aynı konumu görüyor.'
-      : v.result ? `${colorTr(v.result.winner)} kazandı (${reasonTr[v.result.reason] || v.result.reason})${scoreTr(v.result.score)}.` : 'Maç bitti.';
+      : v.result ? (me && !isTeacher ? myResultTr(v, me) : `${resultTr(v.result)}${scoreTr(v.result.score)}.`) : 'Maç bitti.';
     const counting = v.counting;
     renderBoard(boardHost, {
       grid: v.grid, size: v.size, lastMove: v.lastMove,
@@ -887,6 +928,15 @@ async function match(matchId) {
         ? 'Saat randevu saatinde kendiliğinden başlar; gelmeyen oyuncunun süresi işler. Rakibin 10 dakika içinde gelmezse öğretmenine de haber verilir.'
         : 'Saat ikiniz de hazır olunca başlar. Rakibin 10 dakika içinde gelmezse öğretmenine haber verilir.' }));
     } else if (v.phase === 'playing') {
+      // Ekranı açık olan oyuncu gelmiş sayılır: hamle sırası rakipteyse de "gelmeyen" yazılmaz.
+      if (me && !v.ready[me] && !autoReady) { autoReady = true; api.command(matchId, 'ready', {}).catch(() => { autoReady = false; }); }
+      const opp = otherColor(me);
+      if (me && !v.ready[opp] && !v.moves.some(m => m.color === opp)) {
+        items.push(h('section', { class: 'tn-card tn-notice tn-noshow', role: 'status' },
+          h('b', { text: 'Rakibin henüz gelmedi.' }),
+          h('p', { text: myTurn ? 'İlk hamleni yap: ondan sonra rakibinin süresi işler.' : 'Şu an rakibinin süresi işliyor.' }),
+          h('p', { text: 'Süresi biterse sen kazanırsın. Beklemen yeterli; öğretmenine yazmana gerek yok, 10 dakika içinde gelmezse öğretmenin otomatik haber alır.' })));
+      }
       items.push(h('div', { class: 'tn-row' },
         btn('Pas', async () => {
           const theyPassed = v.lastMove?.pass && v.lastMove.color !== me;
@@ -977,7 +1027,7 @@ async function watchList() {
       const active = tables.filter(t => t.phase !== 'finished');
       const done = tables.filter(t => t.phase === 'finished').slice(0, 12);
       const row = t => h('a', { class: 'tn-card tn-tablecard', href: `#izle-${t.publicId}` },
-        h('b', { text: t.result ? `${colorTr(t.result.winner)} kazandı · ${reasonTr[t.result.reason] || ''}` : `Masa ${t.table} · Siyah – Beyaz` }),
+        h('b', { text: t.result ? resultTr(t.result) : `Masa ${t.table} · Siyah – Beyaz` }),
         h('span', { class: 'tn-note', text: `${t.round}. tur · Masa ${t.table} · ${t.moves} hamle${t.result ? '' : ` · ${phaseTr[t.phase]}`}` }),
         t.result ? null : h('span', { text: `Siyah ${fmtClock(t.clock.black)} · Beyaz ${fmtClock(t.clock.white)}` }));
       fill(list,
@@ -1009,7 +1059,7 @@ function watch(publicId) {
     if (v.phase === 'scheduled') { title.textContent = 'Bu masa henüz başlamadı'; return; }
     view = { ...v, receivedAt: Date.now() };
     title.textContent = `Masa ${v.table} · Siyah – Beyaz`;
-    turn.textContent = v.result ? `${colorTr(v.result.winner)} kazandı (${reasonTr[v.result.reason] || v.result.reason})${scoreTr(v.result.score)}` : v.phase === 'counting' ? 'Sayım yapılıyor.' : turnTr(v.toPlay);
+    turn.textContent = v.result ? `${resultTr(v.result)}${scoreTr(v.result.score)}` : v.phase === 'counting' ? 'Sayım yapılıyor.' : turnTr(v.toPlay);
     renderBoard(boardHost, { grid: v.grid, size: v.size, lastMove: v.lastMove });
     meta.textContent = `${v.moves.length} hamle${v.lastMove ? ` · son: ${colorTr(v.lastMove.color)} ${v.lastMove.pass ? 'pas' : coordName(v.lastMove.x, v.lastMove.y)}` : ''}`;
   };
@@ -1277,7 +1327,9 @@ async function teacherRound(body) {
   const live = await T.live();
   const entries = await T.entries();
   const done = live.status === 'final';
-  const nextRound = live.round && live.tables.length ? live.round + (live.tables.every(t => t.summary?.phase === 'finished') ? 1 : 0) : 1;
+  // Yayındaki tur kapanmadan yeni eşleşme yapılamaz; kapanmış turdan sonra sıradaki tur gelir.
+  const open = live.roundStatus === 'published';
+  const nextRound = live.draftRound || (live.round ? live.round + (open ? 0 : 1) : 1);
   const err = errorBox();
   const out = h('div', { class: 'tn-stack' });
   // Saat açma: tur, gün ve saat dokunarak seçilir; elle saat de eklenebilir.
@@ -1338,7 +1390,13 @@ async function teacherRound(body) {
   fill(body, 
     done ? h('section', { class: 'tn-card' }, h('h2', { text: 'Turnuva tamamlandı' }), h('p', { text: 'Beşinci tur kapandı. Nihai sıralama Sonuçlar bölümünde.' })) : null,
     slotHost,
-    done ? null : h('section', { class: 'tn-card' }, h('h2', { text: `${nextRound}. tur eşleşmesi` }),
+    done ? null : open ? h('section', { class: 'tn-card tn-notice' }, h('h2', { text: `${live.round}. tur yayında` }),
+      h('p', { class: 'tn-big-text', text: `${live.tables.length} masa · ${live.tables.filter(t => t.summary?.phase === 'finished').length} biten` }),
+      h('p', { text: live.tables.every(t => t.summary?.phase === 'finished')
+        ? `Tüm masalar bitti. Turu Canlı masalar bölümünden kapatın; ${live.round + 1}. turun eşleşmesi ondan sonra yapılır.`
+        : `${live.round + 1}. turun eşleşmesi bu tur kapanınca yapılır. Saatleri şimdiden açabilirsiniz.` }),
+      h('a', { href: '#ogretmen/canli', text: 'Canlı masalara git →' }))
+    : h('section', { class: 'tn-card' }, h('h2', { text: `${nextRound}. tur eşleşmesi` }),
       h('p', { class: 'tn-note', text: nextRound <= info.rules.slotRounds ? 'Yalnız aynı gün ve saati işaretlemiş öğrenciler eşleşir; puan ve daha önce karşılaşmamış olma da gözetilir.' : 'Bu turda önce puan ve tekrar kuralına göre eşleşir; öğretmenin açtığı ilk saat önerilir.' }),
       btn('Eşleşme oluştur', async () => { try { showDraft(out, (await T.draft()).round, body); } catch (e) { showError(err, e); } }, 'tn-btn tn-primary tn-big'),
       out));
@@ -1426,37 +1484,98 @@ async function teacherMessages(body) {
 async function teacherLive(body) {
   const pushBox = h('section', { class: 'tn-card' });
   pushSetup(pushBox).catch(() => {});
+  let clocks = [];
   const paint = async () => {
     const d = await T.live();
     const reports = await T.reports();
-    const c = d.counts;
+    const got = Date.now();
+    const st = t => {
+      const s = t.summary;
+      const phase = s?.phase || 'scheduled';
+      if (phase === 'finished') return 'done';
+      if (s?.referee?.requested) return 'help';
+      if (s?.noShow) return 'noshow';
+      if (phase === 'scheduled') return 'wait';
+      // Saat başladı ama iki oyuncu da ekranda değil: "oynanıyor" sayılmaz.
+      const here = c => s.ready?.[c] || (s.moves && s.lastMove?.color === c);
+      return phase === 'playing' && !(here('black') && here('white')) && !s.moves ? 'pending' : 'live';
+    };
+    const badge = { live: '● Oynanıyor', pending: '⏳ Oyuncu bekleniyor', wait: 'Bekliyor', help: '🔔 Yardım istiyor', noshow: '⚠ Gelmeyen var', done: '✓ Bitti' };
+    const groups = { help: [], noshow: [], live: [], pending: [], wait: [], done: [] };
+    for (const t of d.tables) groups[st(t)].push(t);
+    const n = k => groups[k].length + (k === 'wait' ? groups.pending.length : 0);
+    clocks = [];
+    const presence = (t, c) => {
+      const s = t.summary;
+      const here = s?.ready?.[c] || s?.lastMove?.color === c;
+      const missing = s?.noShow?.missing?.includes(c);
+      return h('span', { class: `tn-presence ${here ? 'tn-here' : missing ? 'tn-away' : ''}`, text: `${c === 'black' ? '⚫' : '⚪'} ${here ? 'geldi ✓' : missing ? 'gelmedi' : 'henüz yok'}` });
+    };
+    const clockSpan = (s, c) => {
+      const el = h('span', { class: `tn-clocksm${s.clock.running === c && !s.paused ? ' tn-run' : ''}` });
+      clocks.push({ el, c, s, base: s.clock[c], at: got - Math.max(0, d.serverNow - (s.updatedAt || d.serverNow)) });
+      return el;
+    };
+    const card = t => {
+      const s = t.summary, k = st(t);
+      const deal = t.deal?.agreed ? (t.deal.agreed === 'teacher' ? 'saati öğretmen atadı' : '🤝 oyuncular anlaştı') : t.deal?.pending ? 'saat teklifi bekliyor' : '';
+      const reasons = k === 'help' ? s.referee.reasons.map(helpTr).join(', ') : '';
+      return h('a', { class: `tn-card tn-tablecard tn-st-${k}`, href: `#mac-${t.matchId}` },
+        h('div', { class: 'tn-row tn-between' }, h('b', { text: `Masa ${t.table}` }), h('span', { class: `tn-stbadge tn-stbadge-${k}`, text: badge[k] })),
+        h('span', { class: 'tn-tablenames', text: `${t.black} – ${t.white}` }),
+        h('span', { class: 'tn-note', text: [t.slotLabel, deal, reasons, s?.noShow && k !== 'done' ? `gelmeyen: ${s.noShow.missing.map(colorTr).join(', ')}` : ''].filter(Boolean).join(' · ') }),
+        k === 'done' ? h('span', { class: 'tn-resultline', text: resultTr(s.result) })
+          : k === 'wait' ? h('div', { class: 'tn-row' }, presence(t, 'black'), presence(t, 'white'))
+          : h('div', { class: 'tn-row tn-liveline' }, presence(t, 'black'), clockSpan(s, 'black'), presence(t, 'white'), clockSpan(s, 'white'),
+            h('span', { class: 'tn-note', text: s.moves ? `${s.moves} hamle${s.lastMove ? ` · son ${s.lastMove.pass ? 'pas' : coordName(s.lastMove.x, s.lastMove.y)}` : ''}` : 'henüz hamle yok' })));
+    };
+    const section = (title, list, note) => (list.length ? h('section', { class: 'tn-livegroup' }, h('h2', { text: `${title} (${list.length})` }), note ? h('p', { class: 'tn-note', text: note }) : null, ...list.map(card)) : null);
+    const stat = (k, label) => h('div', { class: `tn-stat tn-stat-${k}${n(k) ? ' tn-on' : ''}` }, h('b', { text: String(n(k)) }), h('span', { text: label }));
+    const allDone = d.tables.length > 0 && n('done') === d.tables.length;
     fill(body, pushBox,
-      h('p', { class: 'tn-counts', text: `${d.round || '—'}. tur · bekleyen ${c.waiting} · oynanan ${c.playing} · sayımda ${c.counting} · hakem ${c.referee} · biten ${c.finished}` }),
+      d.round ? h('div', { class: 'tn-roundhead' },
+        h('h2', { text: `${d.round}. tur${d.roundStatus === 'closed' ? ' · kapandı' : d.roundStatus === 'published' ? ' · yayında' : ''}` }),
+        h('div', { class: 'tn-stats' }, stat('live', 'oynanıyor'), stat('help', 'yardım'), stat('noshow', 'gelmeyen'), stat('wait', 'bekliyor'), stat('done', 'bitti'))) : h('p', { class: 'tn-note', text: 'Henüz yayınlanmış tur yok. Eşleşmeyi Tur yönetimi bölümünden oluşturun.' }),
+      d.roundStatus === 'closed' ? h('section', { class: 'tn-card tn-ok-card' }, h('b', { text: `${d.round}. tur kapandı.` }),
+        h('p', { text: d.status === 'final' ? 'Turnuva tamamlandı. Nihai sıralama Sonuçlar bölümünde.' : `${d.round + 1}. turun saatlerini açıp eşleşmeyi Tur yönetimi bölümünden yapın.` }),
+        d.status === 'final' ? null : h('a', { href: '#ogretmen/tur', text: 'Tur yönetimine git →' })) : null,
       d.tables.length ? h('div', { class: 'tn-row' },
         btn('🖨 Panoya yazdır (adlarla)', () => printPairings(d, true), 'tn-btn tn-small'),
         btn('🖨 Takma adlarla', () => printPairings(d, false), 'tn-btn tn-small tn-ghost')) : null,
-      ...d.tables.map(t => {
-        const s = t.summary;
-        const help = s?.referee?.requested && s.phase !== 'finished';
-        return h('a', { class: `tn-card tn-tablecard${help ? ' tn-help' : ''}`, href: `#mac-${t.matchId}` },
-          h('b', { text: `Masa ${t.table} · ${t.black} – ${t.white}` }),
-          h('span', { class: 'tn-note', text: `${phaseTr[s?.phase || 'scheduled']} · ${t.slotLabel}${t.deal?.agreed ? (t.deal.agreed === 'teacher' ? ' · saati öğretmen atadı' : ' · 🤝 oyuncular anlaştı') : t.deal?.pending ? ' · saat teklifi bekliyor' : ''}${help ? ' · yardım istiyor' : ''}${s?.noShow && s.phase !== 'finished' ? ` · gelmeyen: ${s.noShow.missing.map(colorTr).join(', ')}` : ''}` }),
-          s ? h('span', { text: s.result ? `${colorTr(s.result.winner)} kazandı (${reasonTr[s.result.reason] || ''})` : `Siyah ${fmtClock(s.clock.black)} · Beyaz ${fmtClock(s.clock.white)}${s.lastMove ? ` · son ${s.lastMove.pass ? 'pas' : coordName(s.lastMove.x, s.lastMove.y)}` : ''}` }) : null);
-      }),
+      section('Hemen bakın', [...groups.help, ...groups.noshow], 'Yardım çağrısı ya da gelmeyen oyuncu olan masalar.'),
+      section('Şu an oynanan', groups.live),
+      section('Saat başladı, oyuncu bekleniyor', groups.pending, 'Maç ekranını açan oyuncu "geldi" görünür. 10 dakika içinde gelmeyen burada işaretlenir.'),
+      section('Bekleyen', groups.wait.sort((a, b) => (a.scheduledAt || 0) - (b.scheduledAt || 0) || a.table - b.table), 'Saat randevuda kendiliğinden başlar. Maç ekranını açan oyuncu "geldi" görünür.'),
+      section('Biten', groups.done),
       d.unpaired.length ? h('p', { class: 'tn-note', text: `Eşleşemeyen: ${d.unpaired.map(u => u.name).join(', ')}` }) : null,
       reports.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: `Bildirilen iletiler: ${reports.length}` }), h('ul', {}, reports.map(r => h('li', { text: `${r.matchId} · ${r.author}: "${({ hello: 'Merhaba!', goodGame: 'İyi oyunlar!', connection: 'Bağlantımda sorun var.', thanks: 'Teşekkür ederim.', countTogether: 'Sayımı birlikte kontrol edelim mi?', groupAlive: 'Bence bu grup canlı.' })[r.phraseId] || r.phraseId}" · bildiren ${r.reporter}` })))) : null,
-      d.round && d.status !== 'final' ? btn(`${d.round}. turu kapat`, async () => {
-        const unfinished = d.tables.filter(t => t.summary?.phase !== 'finished');
-        if (unfinished.length) {
-          if (!await confirmDialog(`Kesinleşmeyen masalar: ${unfinished.map(t => `Masa ${t.table}`).join(', ')}. Yine de kapatılsın mı? Bu masalar puan almaz.`, 'Kapat')) return;
-          await T.close(d.round, true, 'Öğretmen kesinleşmeyen masalarla kapattı');
-        } else await T.close(d.round, false, '');
-        paint();
-      }, 'tn-btn') : null);
+      d.round && d.roundStatus === 'published' && d.status !== 'final' ? h('section', { class: `tn-card${allDone ? ' tn-notice' : ''}` },
+        h('b', { text: allDone ? `Tüm masalar bitti: ${d.round}. turu kapatabilirsiniz.` : `${d.round}. turu kapat` }),
+        allDone ? null : h('p', { class: 'tn-note', text: `${d.tables.length - n('done')} masa henüz bitmedi. Kapatırsanız bu masalar puan almaz.` }),
+        btn(`${d.round}. turu kapat`, async () => {
+          const unfinished = d.tables.filter(t => t.summary?.phase !== 'finished');
+          if (unfinished.length) {
+            if (!await confirmDialog(`Kesinleşmeyen masalar: ${unfinished.map(t => `Masa ${t.table}`).join(', ')}. Yine de kapatılsın mı? Bu masalar puan almaz.`, 'Kapat')) return;
+            await T.close(d.round, true, 'Öğretmen kesinleşmeyen masalarla kapattı');
+          } else {
+            if (!await confirmDialog(`${d.round}. tur kapansın mı? Kapanınca sonraki turun eşleşmesi yapılabilir.`, 'Kapat')) return;
+            await T.close(d.round, false, '');
+          }
+          paint();
+        }, allDone ? 'tn-btn tn-primary' : 'tn-btn')) : null);
+    tick();
+  };
+  const tick = () => {
+    const now = Date.now();
+    for (const k of clocks) {
+      const left = k.s.clock.running === k.c && !k.s.paused ? k.base - (now - k.at) : k.base;
+      k.el.textContent = `${k.c === 'black' ? 'S' : 'B'} ${fmtClock(left)}`;
+    }
   };
   await paint();
   const t = setInterval(() => paint().catch(() => {}), 5000);
-  disposers.push(() => clearInterval(t));
+  const c = setInterval(tick, 1000);
+  disposers.push(() => { clearInterval(t); clearInterval(c); });
 }
 
 /** Öğretmen başlamamış masanın saatini atar; oyuncuların teklifinden bağımsız ve kesindir. */
@@ -1492,7 +1611,7 @@ function teacherMatchActions(v, cmd, matchId, rs) {
       btn('İleri ▶', () => { const n = at() + 1; rs.idx = n >= v.moves.length ? null : n; paintReview(); }, 'tn-btn tn-small'),
       btn('Canlıya dön', () => { rs.idx = null; paintReview(); }, 'tn-btn tn-small tn-ghost')));
   paintReview();
-  const winner = h('select', { id: 'tn-win', class: 'tn-input' }, h('option', { value: '1', text: 'Siyah kazandı' }), h('option', { value: '2', text: 'Beyaz kazandı' }));
+  const winner = h('select', { id: 'tn-win', class: 'tn-input' }, h('option', { value: '1', text: 'Siyah kazandı' }), h('option', { value: '2', text: 'Beyaz kazandı' }), h('option', { value: '0', text: 'İkisi de kaybetti (ikisi de gelmedi)' }));
   const reason = h('select', { id: 'tn-reason', class: 'tn-input' }, h('option', { value: 'referee', text: 'Hakem kararı' }), h('option', { value: 'forfeit', text: 'Hükmen (oynanmadı)' }), (v.phase === 'counting' || v.phase === 'review') ? h('option', { value: 'score', text: 'İşaretli sayımla' }) : null);
   const note = h('input', { id: 'tn-note', class: 'tn-input', placeholder: 'Gerekçe (zorunlu)' });
   const out = [
@@ -1504,13 +1623,35 @@ function teacherMatchActions(v, cmd, matchId, rs) {
       if (await confirmDialog('Sayım iptal edilip oyuncular kaldıkları yerden oynamaya devam etsin mi?', 'Oyuna devam ettir')) cmd('resumeGame', { note: 'öğretmen oyuna döndürdü' });
     }, 'tn-btn') : null,
     v.phase !== 'finished' ? h('section', { class: 'tn-card' }, h('h2', { text: 'Karar ver' }), winner, reason, note,
-      btn('Kararı kaydet', () => cmd('resolve', { winner: Number(winner.value), reason: reason.value, note: note.value.trim(), deadPoints: v.counting?.dead }), 'tn-btn tn-danger')) : null,
+      h('p', { class: 'tn-note', text: '"İkisi de kaybetti" hükmen kaydedilir: iki oyuncu da puan almaz.' }),
+      btn('Kararı kaydet', () => cmd('resolve', { winner: Number(winner.value), reason: winner.value === '0' ? 'forfeit' : reason.value, note: note.value.trim(), deadPoints: v.counting?.dead }), 'tn-btn tn-danger')) : null,
+    v.phase === 'finished' ? correctionBox(v, matchId) : null,
     v.phase !== 'finished' && !v.chatDisabled ? btn('Bu masanın sohbetini kapat', () => api.disableChat(matchId), 'tn-btn tn-ghost tn-small') : null,
     review,
     v.moves.length ? btn('Bu oyunun SGF\'sini indir', async () => { const g = (await T.games({ match: matchId })).games[0]; if (g) saveText(g.sgf, g.file); }, 'tn-btn tn-ghost') : null,
     btn('Canlı masalara dön', () => go('ogretmen/canli'), 'tn-btn tn-ghost'),
   ];
   return out;
+}
+
+/** Bitmiş masanın sonucunu düzeltme: kapanmış turda da çalışır, puan tablosu yeniden hesaplanır. */
+function correctionBox(v, matchId) {
+  const err = errorBox();
+  const winner = h('select', { class: 'tn-input', 'aria-label': 'Doğru sonuç' },
+    h('option', { value: 'black', text: 'Siyah kazandı' }), h('option', { value: 'white', text: 'Beyaz kazandı' }), h('option', { value: 'none', text: 'İkisi de kaybetti (ikisi de gelmedi)' }));
+  const reason = h('select', { class: 'tn-input', 'aria-label': 'Karar türü' }, h('option', { value: 'referee', text: 'Hakem kararı' }), h('option', { value: 'forfeit', text: 'Hükmen (oynanmadı)' }));
+  const note = h('input', { class: 'tn-input', placeholder: 'Düzeltme nedeni (zorunlu)', maxlength: '200' });
+  const box = h('details', { class: 'tn-card tn-correct' }, h('summary', { text: 'Sonucu düzelt' }),
+    h('p', { class: 'tn-note', text: `Şu anki sonuç: ${resultTr(v.result)}. Düzeltme puan tablosunu yeniden hesaplar; yayınlanmış eşleşmeler değişmez.` }),
+    winner, reason, note, err,
+    btn('Düzeltmeyi kaydet', async () => {
+      const label = winner.selectedOptions[0].textContent;
+      if (!note.value.trim()) { err.textContent = 'Düzeltmenin nedenini kısaca yazın.'; return; }
+      if (!await confirmDialog(`Masa ${v.table} sonucu "${label}" olarak değişsin mi?`, 'Düzelt')) return;
+      try { await T.correctResult(matchId, winner.value, winner.value === 'none' ? 'forfeit' : reason.value, note.value.trim()); err.textContent = ''; box.open = false; box.after(h('p', { class: 'tn-ok', role: 'status', text: '✓ Sonuç düzeltildi.' })); }
+      catch (e) { showError(err, e); }
+    }, 'tn-btn tn-danger'));
+  return box;
 }
 
 /** Metni dosya olarak indirir. */
@@ -1526,7 +1667,7 @@ async function sgfSection() {
   let games = [];
   try { games = (await T.games()).games.filter(g => g.moves > 0 || g.result); } catch (e) { box.append(h('p', { class: 'tn-error', text: e.message })); return box; }
   if (!games.length) { box.append(h('p', { class: 'tn-note', text: 'Henüz oynanmış oyun yok. Oyunlar başladıkça burada listelenir.' })); return box; }
-  const resTr = g => (g.result ? `${colorTr(g.result.winner)} kazandı (${reasonTr[g.result.reason] || g.result.reason})` : phaseTr[g.phase] || 'sürüyor');
+  const resTr = g => (g.result ? resultTr(g.result) : phaseTr[g.phase] || 'sürüyor');
   box.append(h('p', { class: 'tn-note', text: 'Dosyalar öğrencilerin listedeki adlarını içerir; yalnız öğretmen indirebilir. Tur dosyası tüm oyunları tek SGF içinde toplar.' }));
   for (const r of [...new Set(games.map(g => g.round))]) {
     const list = games.filter(g => g.round === r);

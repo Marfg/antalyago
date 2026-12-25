@@ -6,6 +6,7 @@
  * SOS: oynanan rakiplerin güncel toplam puanları.
  * SODOS: yenilen rakiplerin güncel toplam puanları.
  * Bay ve oynanmayan (hükmen) maçlar rakip katkısı vermez.
+ * winnerId boşsa (iki oyuncu da gelmedi) ikisi de mağlup sayılır, puan yok.
  * Puan, SOS ve SODOS eşitse derece paylaşılır.
  */
 
@@ -21,6 +22,7 @@ export function computeStandings(playerIds, results = [], byes = []) {
     return rows.get(id);
   };
   for (const r of results) {
+    if (r.winnerId == null) { row(r.blackId).losses += 1; row(r.whiteId).losses += 1; continue; }
     const loserId = r.winnerId === r.blackId ? r.whiteId : r.blackId;
     if (r.winnerId !== r.blackId && r.winnerId !== r.whiteId) throw new Error('INVALID_WINNER');
     const w = row(r.winnerId), l = row(loserId);

@@ -5,7 +5,7 @@
  * Koordinatlar motordakiyle aynı: x sütun (soldan), y satır (üstten); a=0.
  */
 
-import { istDay } from './timeDeal.js?v=2026-12-21.10';
+import { istDay } from './timeDeal.js?v=2026-12-21.11';
 
 /** SGF değerinde `]` ve `\` kaçırılır; denetim karakterleri boşluk olur. */
 export const sgfText = s => String(s ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').replace(/([\]\\])/g, '\\$1');
@@ -18,6 +18,7 @@ const REASON_TR = { score: 'Sayım', resign: 'Terk', timeout: 'Süre bitti', for
 /** SGF sonucu: "B+4.5", "W+R", "B+T", "W+F"; hakem kararında sayı yoksa yalnız kazanan ("B+"). */
 export function sgfResult(result) {
   if (!result) return null;
+  if (!result.winner) return 'Void';
   const w = side(result.winner);
   if (REASON[result.reason]) return `${w}+${REASON[result.reason]}`;
   if (result.score && Number.isFinite(result.score.margin)) return `${w}+${result.score.margin}`;
