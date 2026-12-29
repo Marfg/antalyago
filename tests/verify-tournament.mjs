@@ -298,6 +298,21 @@ await test('öğretmen kayıt listesinde adları ve numaraları kendi tarayıcı
   for (const st of ALL) assert(!raw.includes(st.name) && !raw.includes(`"${st.schoolNo}"`), `sunucu yanıtında düz veri: ${st.name}`);
 });
 
+await test('öğretmen Kayıtlar listesinden öğrenciye mesaj yazar', async () => {
+  const { page } = teacher;
+  const st = ALL[0];
+  const row = page.locator('table.tn-table tbody tr', { hasText: st.name });
+  await row.getByRole('button', { name: `${st.name} adlı öğrenciye mesaj yaz` }).click();
+  const dlg = page.locator('dialog.tn-msgdialog');
+  await dlg.getByText(`${st.name} adlı öğrenciye mesaj`).waitFor();
+  await dlg.getByRole('textbox', { name: 'Mesaj' }).fill('Kayıt listesinden deneme mesajı');
+  await dlg.getByRole('button', { name: 'Gönder' }).click();
+  await page.getByText(`Mesaj ${st.name} adlı öğrenciye gitti.`).waitFor();
+  await shot(page, '3b-kayitlar-mesaj');
+  const m = await call('GET', '/api/teacher/messages', { token: teacherToken });
+  assert(m.threads.some(t => t.items.some(x => x.from === 'teacher' && x.text === 'Kayıt listesinden deneme mesajı')), 'mesaj öğrencinin konuşmasına düşmedi');
+});
+
 await test('öğretmen eşleşmeyi gerçek adlarla görür ve yayınlar', async () => {
   const { page } = teacher;
   await page.getByRole('link', { name: 'Tur yönetimi' }).click();

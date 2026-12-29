@@ -20,10 +20,10 @@
  * `resolve` verir.
  */
 import { BLACK, WHITE, opponent, colorName, createBoard, tryMove, commitMove, commitPass,
-  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-21.14';
+  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-21.15';
 import { createClock, startClock, chargeTurn, isFlagged, stopClock, pauseClock, resumeClock,
-  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-21.14';
-import { ownershipOf, suggestDead, endgameHints } from './countAssist.js?v=2026-12-21.14';
+  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-21.15';
+import { ownershipOf, suggestDead, endgameHints } from './countAssist.js?v=2026-12-21.15';
 
 export const PHASES = Object.freeze(['scheduled', 'playing', 'counting', 'review', 'finished']);
 export const RESULT_REASONS = Object.freeze(['score', 'resign', 'timeout', 'forfeit', 'referee']);
