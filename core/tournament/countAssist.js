@@ -15,8 +15,8 @@
  *  • estimate — sınırı açık bölgeleri etki haritasıyla sayan kaba tahmin.
  *    Yalnız öğretmene (hakem kararına yardım) gösterilir; sonucu belirlemez.
  */
-import { areaScore as ownershipArea } from '../robotScoring.js?v=2026-12-21.15';
-import { countingIssues, decideByScore, neighbors, groupOf, BLACK, WHITE } from './rules.js?v=2026-12-21.15';
+import { areaScore as ownershipArea } from '../robotScoring.js?v=2026-12-21.16';
+import { countingIssues, decideByScore, neighbors, groupOf, BLACK, WHITE } from './rules.js?v=2026-12-21.16';
 
 /** Boş bölge bu kadar (−100..100) bir renge eğikse o rengin sayılır. */
 const REGION_LEAN = 15;

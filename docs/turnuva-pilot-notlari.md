@@ -190,6 +190,12 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
 - **Masa sohbeti.** Öğretmen masa sohbetine kısa serbest yazıyla ya da hazır iletilerle katılır, oyuncuların bütün iletilerini görür. Oyuncular öğretmen iletisini "Öğretmen" adıyla, sarı şeritte görür; susturma onu gizlemez, bildirilemez. Öğrenciler yine yalnız hazır ifadelerle yazar (yeni: "Bence oyun bitti, pas veriyorum.", "Bence oyun bitmedi…", "Sınırda açık nokta var…", "Bu taşlar bence ölü.").
 - **Karttan mesaj.** Öğretmenin maç ekranında iki oyuncu kartında "✉ Mesaj yaz" var; mesaj öğrencinin maç ekranındaki "Hakemle mesajların" kutusuna ve kartına düşer.
 
+## 7j. Gelmeyenler kendi aralarında eşleşir (2026-12-29)
+
+- Taslak, önceki turda maçına gelmeyenleri bulur: maç sayfasında "hazır" demeyen ya da hiç komut (hamle, pas, terk…) vermeyen oyuncu; öğretmenin "ikisi de kaybetti" dediği masada iki oyuncu da (`noShowPlayers`, `pairing.js`). Maçı kazanan gelmemiş sayılmaz: 1. turda sayfayı açınca kendiliğinden "hazır" yazılmıyordu (#63'ten önce).
+- Eşleştirmede gelmeyen–gelen masasına puan farkından ağır ceza (`ABSENT_W`) verilir; eşleşen kişi sayısı ve ortak saat kuralı yine önce gelir. Aynı puanda bay önce gelenlere verilir.
+- Öğretmen taslağında "gelmedi" etiketi ve kaç gelmeyen–gelmeyen masa oluştuğu görünür. Turlar arası yeni kayıtlar gelmeyen sayılmaz (önceki turda masaları yoktu).
+
 ## 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
 Tavsiye niteliğinde değerlendirildi. Uygulananlar:
 - Terimler: "Turnuvaya kayıt ol", "Oyuncu girişi", "Oyuncu kartım",

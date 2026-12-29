@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.15';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.15';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.15';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.15';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.15';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.15';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.15';
-import { MSG_KINDS, NOTE_MAX, REPLY_PRESETS, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.15';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.15';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.16';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.16';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.16';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.16';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.16';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.16';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.16';
+import { MSG_KINDS, NOTE_MAX, REPLY_PRESETS, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.16';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.16';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -1542,10 +1542,14 @@ function showDraft(out, d, body) {
   const err = errorBox();
   fill(out, 
     d.feasibility && !d.feasibility.ok ? h('p', { class: 'tn-error', text: `Beş tur tekrarsız oyun bu havuzda mümkün değil: en az ${d.feasibility.need} oyuncu gerekir.` }) : null,
+    d.absent?.length ? h('section', { class: 'tn-card' }, h('b', { text: `${d.no - 1}. turda maçına gelmeyen ${d.absent.length} öğrenci önce kendi aralarında eşleştirildi.` }),
+      h('p', { class: 'tn-note', text: `Ortak saati olan gelmeyenler birbiriyle eşleşir; kalanlar gelenlerle eşleşir. Bay aynı puanda önce maçına gelenlere verilir. Tabloda "gelmedi" etiketiyle görünürler. Eşleşen gelmeyen–gelmeyen masa: ${d.pairs.filter(p => p.blackAbsent && p.whiteAbsent).length}.` })) : null,
     h('div', { class: 'tn-scroll' }, h('table', { class: 'tn-table' },
       h('thead', {}, h('tr', {}, ['Masa', 'Siyah', 'Beyaz', 'Saat', ''].map(t => h('th', { text: t })))),
       h('tbody', {}, d.pairs.map(p => h('tr', {},
-        h('td', { text: String(p.table) }), h('td', { text: `${p.black.name} (${p.black.section})` }), h('td', { text: `${p.white.name} (${p.white.section})` }),
+        h('td', { text: String(p.table) }),
+        h('td', {}, `${p.black.name} (${p.black.section})`, p.blackAbsent ? h('span', { class: 'tn-absent', text: 'gelmedi' }) : null),
+        h('td', {}, `${p.white.name} (${p.white.section})`, p.whiteAbsent ? h('span', { class: 'tn-absent', text: 'gelmedi' }) : null),
         h('td', { text: p.slotLabel || 'saat yok' }),
         h('td', {}, btn('Renkleri değiştir', async () => { await T.swapColors(d.no, p.table, 'öğretmen değiştirdi'); showDraft(out, (await T.draft(d.seed)).round, body); }, 'tn-btn tn-small tn-ghost'))))))),
     d.bye ? h('p', { text: `Bay: ${d.bye.name} (${d.bye.section}) · 1 puan, rakip ve renk yok.` }) : null,

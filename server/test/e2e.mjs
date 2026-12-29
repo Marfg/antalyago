@@ -771,6 +771,16 @@ await step('2–5. turlar taslak → yayın → sonuç → kapanış (3. turda o
     const d = await post('/api/teacher/draft', {}, { token: teacher });
     assert.equal(d.status, 200, JSON.stringify(d.data));
     assert.equal(d.data.round.pairs.length, 8, `tur ${r}: ${JSON.stringify(d.data.round.reasons)}`);
+    if (r === 2) {
+      // 1. turda çoğu masa öğretmen kararıyla bitti, oyuncular "hazır" demedi: gelmeyen sayılırlar.
+      // 1. masada iki oyuncu da hazır dedi ve oynadı: gelmeyen sayılmazlar.
+      const away = d.data.round.absent;
+      assert.ok(Array.isArray(away) && away.length >= 2 && away.length < 16, JSON.stringify(away));
+      assert.ok(away.every(a => a.id && a.name), 'gelmeyenlerin adı öğretmen görünümünde');
+      assert.ok(d.data.round.pairs.every(p => typeof p.blackAbsent === 'boolean' && typeof p.whiteAbsent === 'boolean'));
+      const mixed = d.data.round.pairs.filter(p => p.blackAbsent !== p.whiteAbsent).length;
+      assert.ok(mixed <= 16 - away.length, `gelenler gelmeyenlerle gereksiz eşleşti: ${mixed}`);
+    }
     assert.equal((await post('/api/teacher/publish', { round: r, draftVersion: d.data.round.draftVersion }, { token: teacher })).status, 200);
     if (r === 2) {
       const inf = (await get('/api/info')).data;
