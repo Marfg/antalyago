@@ -13,18 +13,18 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.13';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.13';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors, applyCorrection } from '../../core/tournament/rounds.js?v=2026-12-21.13';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.13';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.13';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.13';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.13';
-import { json, fail, readJson } from './http.js?v=2026-12-21.13';
-import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.13';
-import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.13';
-import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.13';
-import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.13';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.14';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.14';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors, applyCorrection } from '../../core/tournament/rounds.js?v=2026-12-21.14';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.14';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.14';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.14';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.14';
+import { json, fail, readJson } from './http.js?v=2026-12-21.14';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.14';
+import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.14';
+import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.14';
+import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.14';
 
 /** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
 const ALERT_TEXT = reason => {

@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.13';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.13';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.13';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.13';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.13';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.13';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.13';
-import { MSG_KINDS, NOTE_MAX, REPLY_PRESETS, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.13';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.13';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.14';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.14';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.14';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.14';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.14';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.14';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.14';
+import { MSG_KINDS, NOTE_MAX, REPLY_PRESETS, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.14';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.14';
 
 const api = createClient();
 const root = document.getElementById('tn-app');

@@ -998,6 +998,18 @@ test('iki pas → sayım motoru ölü taşları önerir; oyuncular değiştirebi
   assert.equal(m.result.reason, 'score');
 });
 
+test('sayım motoru ücretsiz plan CPU sınırına sığar; erken pasta ölü önermez, bitmiş oyunda bulur', () => {
+  const parse = rows => { const g = new Int8Array(81); rows.forEach((r, y) => [...r].forEach((c, x) => { g[y * 9 + x] = c === 'X' ? BLACK : c === 'O' ? WHITE : 0; })); return g; };
+  const early = parse(['.........', '.........', '..X...O..', '.........', '.........', '.........', '..X...O..', '.........', '.........']);
+  assert.equal(suggestDead(early, 9).size, 0);
+  const done = parse(['..XO.OO.O', '.XXOOO.OO', 'XX.XO.OXO', '..XXOOOXX', '.X.XXXOX.', 'XXXXOOOXX', '.O.XO.O..', 'XX.XOOOO.', '..XXO....']);
+  assert.deepEqual([...suggestDead(done, 9)], [pointOf(9, 1, 6)]);
+  // Sunucu istek başına ~10 ms CPU ile çalışır: pas başına iş 2 ms'nin çok altında kalmalı.
+  const t = performance.now();
+  for (let i = 0; i < 50; i++) { const o = ownershipOf(done, 9); endgameHints(done, 9, o); estimate(done, 9, suggestDead(done, 9, o), o, 3.5); }
+  assert.ok((performance.now() - t) / 50 < 2, 'pas başına 2 ms altı');
+});
+
 test('öğretmen masa sohbetine serbest yazıyla katılır; oyuncular "Öğretmen" iletisi görür, bildiremez', () => {
   const c = createChat();
   assert.equal(teacherChat(c, { matchPhase: 'playing', text: '   ', now: 1 }).reason, 'EMPTY');
