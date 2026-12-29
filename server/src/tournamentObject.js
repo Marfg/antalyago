@@ -13,18 +13,18 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.11';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.11';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors, applyCorrection } from '../../core/tournament/rounds.js?v=2026-12-21.11';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.11';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.11';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.11';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.11';
-import { json, fail, readJson } from './http.js?v=2026-12-21.11';
-import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.11';
-import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.11';
-import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.11';
-import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.11';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.12';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.12';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors, applyCorrection } from '../../core/tournament/rounds.js?v=2026-12-21.12';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.12';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.12';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.12';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.12';
+import { json, fail, readJson } from './http.js?v=2026-12-21.12';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.12';
+import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.12';
+import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.12';
+import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.12';
 
 /** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
 const ALERT_TEXT = reason => {
@@ -176,7 +176,24 @@ export class TournamentObject extends DurableObject {
     return results;
   }
   /** Kayıt ancak anahtar oluşturulmuş ve öğrenci listesi yüklenmişse açıktır. */
-  regOpen() { return Boolean(this.settings.registrationOpen && !this.t.rulesLocked && this.settings.teacherKey && Object.keys(this.allow).length); }
+  regOpen() { return Boolean(this.settings.teacherKey && Object.keys(this.allow).length && ((this.settings.registrationOpen && !this.t.rulesLocked) || this.lateRound())); }
+  /**
+   * Geç kayıt: öğretmen turlar arasında, listedeki ama kaydolmamış öğrencilere
+   * sonraki tur için kayıt açabilir. O tur yayınlanınca kendiliğinden kapanır.
+   * Açıksa tur numarasını, değilse null döndürür.
+   */
+  lateRound() {
+    const r = this.settings.lateRound;
+    if (!r || this.t.status === 'final' || r > this.cfg.rules.rounds) return null;
+    return this.t.rounds.some(x => x.no >= r && x.status !== 'draft') ? null : r;
+  }
+  /** Geç kaydın açılabileceği tur: son yayınlanan tur kapanmış ve sonraki tur henüz yayınlanmamışsa. */
+  lateCandidate() {
+    if (this.t.status === 'final' || !this.t.rulesLocked) return null;
+    const last = this.t.rounds.filter(r => r.status !== 'draft').at(-1);
+    if (!last || last.status !== 'closed' || last.no >= this.cfg.rules.rounds) return null;
+    return last.no + 1;
+  }
   saveSessions() { return this.ctx.storage.put('sessions', this.sessions); }
 
   /* ── Yönlendirme ── */
@@ -286,6 +303,7 @@ export class TournamentObject extends DurableObject {
       rulesDetail: rulesDetail(this.cfg),
       // Kayıt, öğretmen ad şifreleme anahtarını oluşturana dek kapalıdır.
       registrationOpen: this.regOpen(),
+      lateRound: this.lateRound(),
       teacherKey: this.settings.teacherKey?.publicJwk || null,
       slotRounds: this.cfg.rules.slotRounds,
       slots: Object.fromEntries(Object.entries(this.slots).filter(([r]) => Number(r) <= this.cfg.rules.slotRounds)),
@@ -310,7 +328,7 @@ export class TournamentObject extends DurableObject {
       const ms = Object.values(this.matches).filter(m => m.round === last.no).map(m => m.scheduledAt).filter(Boolean).sort((a, b) => a - b);
       return { ...base, kind: 'roundLive', round: last.no, firstGame: ms[0] ?? null, lastGame: ms.at(-1) ?? null };
     }
-    if (last?.status === 'closed') return { ...base, kind: 'betweenRounds', round: last.no, nextRound: last.no + 1, nextRoundOpen: Boolean((this.slots[last.no + 1] || []).length) };
+    if (last?.status === 'closed') return { ...base, kind: 'betweenRounds', round: last.no, nextRound: last.no + 1, nextRoundOpen: Boolean((this.slots[last.no + 1] || []).length), lateRegistration: this.lateRound() === last.no + 1 };
     if (regOpen) return { ...base, kind: 'registration', round: 0 };
     return { ...base, kind: this.settings.teacherKey ? 'pairing' : 'preparing', round: 0 };
   }
@@ -371,7 +389,10 @@ export class TournamentObject extends DurableObject {
     const nickname = assignNickname(this.reg.nicknames, randomHex(8), body?.animal);
     const added = registerEntry(this.reg, { name: v.value.name, schoolNo: v.value.schoolNoSealed, lookupKey, section: v.value.section }, { id, nickname, now });
     if (!added.ok) return fail(409, 'ALREADY_REGISTERED', { message: MESSAGES.ALREADY_REGISTERED });
-    this.avail[id] = Object.fromEntries(Object.entries(this.cleanAvailability(body.availability)).map(([r, a]) => [r, { ...a, updatedAt: now }]));
+    // Geç kayıtta geçmiş turların saatleri alınmaz.
+    const late = this.settings.registrationOpen && !this.t.rulesLocked ? null : this.lateRound();
+    this.avail[id] = Object.fromEntries(Object.entries(this.cleanAvailability(body.availability)).filter(([r]) => !late || Number(r) >= late).map(([r, a]) => [r, { ...a, updatedAt: now }]));
+    if (late) { added.entry.lateRound = late; this.audit('lateRegister', { entryId: id, round: late }, now); }
     this.creds[id] = await hashPin(v.value.pin, this.pepper());
     await this.saveCreds();
     const token = await this.newSession('player', id, now);
@@ -725,6 +746,15 @@ export class TournamentObject extends DurableObject {
       case 'POST allowlist-checks': return this.addNameChecks(body, now);
       case 'POST shown-names': return this.saveShownNames(body, now);
       case 'POST registration': this.settings.registrationOpen = Boolean(body.open); this.audit('registration', { open: this.settings.registrationOpen }, now); await this.saveCore(); return json({ ok: true });
+      case 'POST late-registration': {
+        if (!body.open) { this.settings.lateRound = null; this.audit('lateRegistration', { open: false }, now); await this.saveCore(); return json({ ok: true, lateRound: null }); }
+        const r = this.lateCandidate();
+        if (!r) return fail(409, 'LATE_NOT_ALLOWED', { message: 'Geç kayıt yalnız bir tur kapandıktan sonra, sonraki tur yayınlanmadan açılabilir.' });
+        this.settings.lateRound = r;
+        this.audit('lateRegistration', { open: true, round: r }, now);
+        await this.saveCore();
+        return json({ ok: true, lateRound: r });
+      }
       case 'POST verify': {
         const e = this.reg.byId.get(body.entryId);
         if (!e) return fail(404, 'NO_ENTRY');
@@ -826,9 +856,12 @@ export class TournamentObject extends DurableObject {
   allowlistView() {
     return {
       total: Object.keys(this.allow).length,
+      lateRound: this.lateRound(),
+      lateCandidate: this.lateCandidate(),
+      rulesLocked: this.t.rulesLocked,
       entries: Object.entries(this.allow).map(([k, v]) => {
         const e = this.reg.bySchoolNo.get(k);
-        return { key: k, name: v.name, schoolNo: v.schoolNo, registered: Boolean(e), entryId: e?.id || null, checked: Boolean(v.check) };
+        return { key: k, name: v.name, schoolNo: v.schoolNo, registered: Boolean(e), entryId: e?.id || null, checked: Boolean(v.check), lateRound: e?.lateRound || null };
       }),
     };
   }

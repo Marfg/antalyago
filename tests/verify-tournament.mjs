@@ -575,6 +575,10 @@ await test('öğretmen biten oyunun SGF\'sini maç ekranından ve Sonuçlar sekm
   const [d2] = await Promise.all([page.waitForEvent('download'), button(page, '1. turun tümünü indir').click()]);
   assert(d2.suggestedFilename() === 'turnuva-tur1-tum-oyunlar.sgf');
   assert(((await read(d2)).match(/\(;GM\[1\]/g) || []).length === 1, 'tur dosyasında oynanan tek oyun');
+  // Öğrenci listesi: tur sürerken yeni kayıt açılamaz, kutu nedenini söyler.
+  await page.goto(`${PAGE}#ogretmen/liste`);
+  await page.getByRole('heading', { name: 'Sonraki tur için yeni kayıt' }).waitFor();
+  await page.getByText('Yeni kayıt yalnız bir tur kapandıktan sonra').waitFor();
   await page.goto(back);
   await page.getByRole('button', { name: 'Canlı masalara dön' }).waitFor();
   // Öğrenci kartı: biten oyunun SGF'si, öğretmeninkiyle aynı içerik.

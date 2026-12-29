@@ -682,6 +682,42 @@ await step('ikisi de gelmedi kararı ve kapanmış turda sonuç düzeltme; canl�
   assert.equal((await post('/api/teacher/close', { round: 1 }, { token: teacher })).status, 409, 'kapanmış tur yeniden kapanmaz');
 });
 
+await step('turlar arası yeni kayıt: listedeki kaydolmamış öğrenci 2. tur için kaydolur, geçmiş tur saati alınmaz', async () => {
+  const late = { name: 'Deneme Geç Kayıt', schoolNo: '0999', section: '7-A', pin: '4321' };
+  const add = await post('/api/teacher/allowlist', { mode: 'add', entries: [{ schoolNo: late.schoolNo, schoolNoSealed: await seal(late.schoolNo, teacherPublic), name: await seal(late.name, teacherPublic), nameCheck: late.name }] }, { token: teacher });
+  assert.equal(add.status, 200, JSON.stringify(add.data));
+  let view = (await get('/api/teacher/allowlist', { token: teacher })).data;
+  assert.equal(view.lateCandidate, 2);
+  assert.equal(view.lateRound, null);
+  const closed = await post('/api/register', await regBody(late, { animal: 'Kirpi' }));
+  assert.equal(closed.status, 403, 'yeni kayıt açılmadan kayıt kapalı');
+  assert.equal((await post('/api/teacher/late-registration', { open: true }, { token: tokens.get(students[0].schoolNo) })).status, 403, 'yalnız öğretmen açar');
+  const open = await post('/api/teacher/late-registration', { open: true }, { token: teacher });
+  assert.equal(open.status, 200, JSON.stringify(open.data));
+  assert.equal(open.data.lateRound, 2);
+  const inf = (await get('/api/info')).data;
+  assert.equal(inf.registrationOpen, true);
+  assert.equal(inf.lateRound, 2);
+  assert.equal(inf.stage.kind, 'betweenRounds');
+  assert.equal(inf.stage.lateRegistration, true);
+  assert.equal((await post('/api/register', await regBody({ name: 'Deneme Yok', schoolNo: '5556', section: '5-A', pin: '1234' }))).data.reason, 'NOT_ON_LIST', 'liste kuralı sürer');
+  assert.equal((await post('/api/register', await regBody(students[1], { animal: 'Kirpi' }))).status, 409, 'kayıtlı öğrenci ikinci kez kaydolamaz');
+  const r = await post('/api/register', await regBody(late, { animal: 'Kirpi', availability: { 1: { slots: [slotR1] }, 2: { slots: [slotR2] } } }));
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.card.points, 0);
+  view = (await get('/api/teacher/allowlist', { token: teacher })).data;
+  const row = view.entries.find(e => e.registered && e.lateRound === 2);
+  assert.ok(row, 'listede geç kayıt işaretli');
+  const ent = (await get('/api/teacher/entries', { token: teacher })).data.entries.find(e => e.id === row.entryId);
+  assert.ok(!ent.availability[1]?.count, 'geçmiş turun saati alınmadı');
+  assert.equal(ent.availability[2].count, 1);
+  // Bu deneme 16 kişilik tabloyu korumak için geç kaydı pasifleştirir; kapat-aç da sınanır.
+  assert.equal((await post('/api/teacher/verify', { entryId: row.entryId, active: false }, { token: teacher })).status, 200);
+  assert.equal((await post('/api/teacher/late-registration', { open: false }, { token: teacher })).status, 200);
+  assert.equal((await get('/api/info')).data.registrationOpen, false);
+  assert.equal((await post('/api/teacher/late-registration', { open: true }, { token: teacher })).status, 200);
+});
+
 await step('2–5. turlar taslak → yayın → sonuç → kapanış (3. turda ortak saat teklifi)', async () => {
   for (let r = 2; r <= 5; r++) {
     let base = 0;
@@ -702,9 +738,15 @@ await step('2–5. turlar taslak → yayın → sonuç → kapanış (3. turda o
     assert.equal(d.status, 200, JSON.stringify(d.data));
     assert.equal(d.data.round.pairs.length, 8, `tur ${r}: ${JSON.stringify(d.data.round.reasons)}`);
     assert.equal((await post('/api/teacher/publish', { round: r, draftVersion: d.data.round.draftVersion }, { token: teacher })).status, 200);
+    if (r === 2) {
+      const inf = (await get('/api/info')).data;
+      assert.equal(inf.registrationOpen, false, '2. tur yayınlanınca yeni kayıt kendiliğinden kapanır');
+      assert.equal(inf.lateRound, null);
+    }
     if (r === 3) await timeDealChecks(3, base);
     await finishRound(r);
   }
+  assert.equal((await post('/api/teacher/late-registration', { open: true }, { token: teacher })).status, 409, 'son turdan sonra yeni kayıt açılmaz');
 });
 
 await step('16 kişi, 5 tur: 40 maç, herkes 5 farklı rakip; nihai tablo sabit', async () => {
