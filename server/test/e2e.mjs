@@ -457,12 +457,46 @@ await step('ileti bildirimi öğretmene gider, rakibe gösterilmez', async () =>
   assert.ok(!JSON.stringify(wv).toLowerCase().includes('report'));
 });
 
+await step('öğretmen masa sohbetine yazar ve oyuncu kartından öğrenciye mesaj başlatır', async () => {
+  sws.clear();
+  assert.equal((await post(`/api/match/${matchId}/chat`, { text: '   ' }, { token: teacher })).status, 400);
+  const r = await post(`/api/match/${matchId}/chat`, { text: 'Sınırları kapatın, sonra pas verin.' }, { token: teacher });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const seen = await bws.next(m => m.view.chat?.some(c => c.teacher && c.text === 'Sınırları kapatın, sonra pas verin.'));
+  assert.equal(seen.view.chat.find(c => c.teacher).mine, false);
+  const tv = (await get(`/api/match/${matchId}/view`, { token: teacher })).data;
+  assert.ok(tv.chat.some(c => c.text === 'Merhaba!'), 'öğretmen oyuncu iletilerini görür');
+  assert.ok(tv.chat.some(c => c.teacher && c.mine));
+  assert.ok(tv.blackId && tv.whiteId);
+  await sleep(300);
+  assert.ok(!JSON.stringify(sws.messages).includes('Sınırları'), 'izleyici sohbet almaz');
+  const pv = (await get(`/api/match/${matchId}/view`, { token: whiteToken })).data;
+  assert.ok(!('blackId' in pv), 'oyuncu kimlikleri yalnız öğretmende');
+  // Karttan mesaj: öğretmen başlatır, öğrenci kendi mesajlarında görür.
+  assert.equal((await post('/api/teacher/messages-reply', { playerId: tv.blackId, text: 'Merhaba, maçını izliyorum.' }, { token: teacher })).status, 200);
+  const box = (await get('/api/messages', { token: blackToken })).data;
+  assert.ok(box.thread.some(m => m.from === 'teacher' && m.text === 'Merhaba, maçını izliyorum.'));
+  assert.ok(box.unread >= 1);
+});
+
 await step('iki pas → sayım; itiraz → hakem; sonuç kendiliğinden kesinleşmez', async () => {
   for (const tok of [whiteToken, blackToken]) {
     const v = (await get(`/api/match/${matchId}/view`, { token: tok })).data;
+    if (tok === blackToken) {
+      // İlk pastan sonra sırası gelen oyuncu oyun sonu ipucunu görür.
+      assert.equal(v.endHint?.by, 'white', JSON.stringify(v.endHint));
+      assert.ok(Array.isArray(v.endHint.open) && Array.isArray(v.endHint.atari));
+    }
     const r = await post(`/api/match/${matchId}/command`, { type: 'pass', expectedVersion: v.version }, { token: tok });
     assert.equal(r.status, 200, JSON.stringify(r.data));
   }
+  const cv = (await get(`/api/match/${matchId}/view`, { token: blackToken })).data;
+  assert.equal(cv.phase, 'counting');
+  assert.equal(cv.endHint, null);
+  assert.equal(typeof cv.counting.suggested, 'number');
+  assert.ok(!('estimate' in cv.counting), 'motor tahmini yalnız öğretmende');
+  const tc = (await get(`/api/match/${matchId}/view`, { token: teacher })).data;
+  assert.ok(['black', 'white'].includes(tc.counting.estimate.winner));
   const receiver = await startReceiver(8797);
   const phone = await makeSubscriber('http://127.0.0.1:8797/telefon');
   assert.equal((await post('/api/teacher/push-subscribe', { subscription: { ...phone.subscription, endpoint: 'https://kotu.example/p' } }, { token: teacher })).status, 400, 'bilinmeyen sunucu reddedilir');

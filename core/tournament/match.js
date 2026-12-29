@@ -20,9 +20,10 @@
  * `resolve` verir.
  */
 import { BLACK, WHITE, opponent, colorName, createBoard, tryMove, commitMove, commitPass,
-  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-21.12';
+  groupOf, pointOf, xyOf, areaScore, decideByScore } from './rules.js?v=2026-12-21.13';
 import { createClock, startClock, chargeTurn, isFlagged, stopClock, pauseClock, resumeClock,
-  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-21.12';
+  remainingAt, deadline, adjustClock } from './clock.js?v=2026-12-21.13';
+import { ownershipOf, suggestDead, endgameHints } from './countAssist.js?v=2026-12-21.13';
 
 export const PHASES = Object.freeze(['scheduled', 'playing', 'counting', 'review', 'finished']);
 export const RESULT_REASONS = Object.freeze(['score', 'resign', 'timeout', 'forfeit', 'referee']);
@@ -102,6 +103,7 @@ function backToPlay(match, now, why, note) {
   match.phase = 'playing';
   match.counting = null;
   match.passes = 0;
+  match.endHint = null;
   match.paused = false;
   match.referee.requested = false;
   match.resumes = [...(match.resumes || []), { at: now, why, note: note || null, move: match.moves.length }];
@@ -143,6 +145,7 @@ const handlers = {
     match.moves.push({ n: match.moves.length + 1, color, x, y, at: now });
     match.toPlay = opponent(color);
     match.passes = 0;
+    match.endHint = null;
     if (move.repeated) requestReferee(match, 'REPETITION');
     bump(match);
     return ok({ captured: move.captured.map(p => xyOf(match.board.size, p)), repeated: move.repeated });
@@ -163,10 +166,18 @@ const handlers = {
     match.moves.push({ n: match.moves.length + 1, color, pass: true, at: now });
     match.toPlay = opponent(color);
     match.passes += 1;
+    const { grid, size } = match.board;
+    const ownership = ownershipOf(grid, size, match.toPlay);
     if (match.passes >= 2) {
       stopClock(match.clock, now);
       match.phase = 'counting';
-      match.counting = { dead: new Set(), deadVersion: 0, confirmed: { [BLACK]: -1, [WHITE]: -1 } };
+      // Motor ölü taşları önerir; oyuncular dokunarak değiştirir, karar yine iki onaydır.
+      const dead = suggestDead(grid, size, ownership);
+      match.counting = { dead, deadVersion: 0, confirmed: { [BLACK]: -1, [WHITE]: -1 }, suggested: dead.size, ownership };
+      match.endHint = null;
+    } else {
+      // İlk pas: iki oyuncuya oyun sonu ipucu (açık sınırlar, tek nefesli gruplar).
+      match.endHint = { by: color, ...endgameHints(grid, size, ownership) };
     }
     bump(match);
     return ok({ counting: match.phase === 'counting' });

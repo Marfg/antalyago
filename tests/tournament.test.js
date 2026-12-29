@@ -15,7 +15,8 @@ import { computeStandings, standingsCsv } from '../core/tournament/standings.js'
 import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, previewCorrection, applyCorrection } from '../core/tournament/rounds.js';
 import { validateRegistration, validateIdentity, createRegistry, registerEntry, assignNickname, changeAnimal, ANIMALS, rulesSummary, parseRoster, sameName, namesMatch, nameCheckForm, editDistance } from '../core/tournament/registration.js';
 import { seal, open, isSealed, isPublicJwk, isWrappedKey, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText } from '../core/tournament/seal.js';
-import { createChat, sendChat, chatHistory, muteChat, reportChat, systemMessage, clearChatOnFinish, disableChat } from '../core/tournament/chat.js';
+import { createChat, sendChat, teacherChat, chatHistory, muteChat, reportChat, systemMessage, clearChatOnFinish, disableChat } from '../core/tournament/chat.js';
+import { ownershipOf, endgameHints, suggestDead, estimate } from '../core/tournament/countAssist.js';
 
 let passed = 0, failed = 0;
 const pending = [];
@@ -941,6 +942,78 @@ test('sonuç düzeltme: bitmiş maçta kazanan değişir, puan tablosu yeni kay�
   for (const id of ids) assert.equal(currentStandings(t, ids).find(r => r.id === id).points, 0);
   // Maç nesnesinden aynı sürümle gelen rapor ikinci kez yazmaz.
   assert.ok(recordResult(t, resultRecord(m)).duplicate);
+});
+
+/** Kurgusal oyun sonu: siyah duvar x=4, beyaz duvar x=5; her alanda bir ölü rakip taşı. `gap` alt sırada sınırı açar. */
+function endgameMatch({ gap = false } = {}) {
+  const m = started();
+  const g = m.board.grid;
+  for (let y = 0; y < 9; y++) {
+    if (gap && y === 8) continue;
+    g[pointOf(9, 4, y)] = BLACK;
+    g[pointOf(9, 5, y)] = WHITE;
+  }
+  g[pointOf(9, 1, 1)] = WHITE;   // siyah alanında ölü beyaz
+  g[pointOf(9, 7, 6)] = BLACK;   // beyaz alanında ölü siyah
+  m.moves.push({ n: 1, color: BLACK, x: 4, y: 0, at: T0 });
+  return m;
+}
+
+test('pas sonrası ipucu: kapalı sınırda yalnız ölü taş bilgisi, açık sınırda turuncu noktalar', () => {
+  const closed = endgameMatch();
+  closed.toPlay = BLACK;
+  assert.ok(pass(closed, B, T0 + MIN).ok);
+  assert.equal(closed.phase, 'playing');
+  assert.equal(closed.endHint.by, BLACK);
+  assert.deepEqual(closed.endHint.open, []);
+  assert.deepEqual(closed.endHint.atari, []);
+  assert.deepEqual(closed.endHint.dead, [pointOf(9, 1, 1), pointOf(9, 7, 6)]);
+  const open = endgameMatch({ gap: true });
+  open.toPlay = BLACK;
+  assert.ok(pass(open, B, T0 + MIN).ok);
+  assert.ok(open.endHint.open.length > 0, 'açık sınır gösterilir');
+  // Hamle yapılınca ipucu kalkar.
+  assert.ok(play(open, W, 4, 8, T0 + 2 * MIN).ok);
+  assert.equal(open.endHint, null);
+});
+
+test('iki pas → sayım motoru ölü taşları önerir; oyuncular değiştirebilir, onayla biter', () => {
+  const m = endgameMatch();
+  m.toPlay = BLACK;
+  assert.ok(pass(m, B, T0 + MIN).ok);
+  assert.ok(pass(m, W, T0 + MIN + 1000).ok);
+  assert.equal(m.phase, 'counting');
+  assert.equal(m.endHint, null);
+  assert.deepEqual([...m.counting.dead].sort((a, b) => a - b), [pointOf(9, 1, 1), pointOf(9, 7, 6)]);
+  assert.equal(m.counting.suggested, 2);
+  assert.equal(m.counting.ownership.length, 81);
+  // Aynı konum her zaman aynı öneriyi verir (tohumlu motor).
+  assert.deepEqual([...suggestDead(m.board.grid, 9, ownershipOf(m.board.grid, 9, m.toPlay))].sort((a, b) => a - b), [...m.counting.dead].sort((a, b) => a - b));
+  const est = estimate(m.board.grid, 9, m.counting.dead, m.counting.ownership, config.rules.komi);
+  // Siyah: 4 sütun alan + duvar = 45; beyaz: duvar + 3 sütun = 36 + 3,5 komi.
+  assert.deepEqual({ winner: est.winner, margin: est.margin }, { winner: BLACK, margin: 5.5 });
+  assert.ok(applyCommand(m, { type: 'confirmScore', actor: B, deadVersion: 0 }, T0 + 2 * MIN).ok);
+  assert.ok(applyCommand(m, { type: 'confirmScore', actor: W, deadVersion: 0 }, T0 + 2 * MIN).ok);
+  assert.equal(m.phase, 'finished');
+  assert.equal(m.result.reason, 'score');
+});
+
+test('öğretmen masa sohbetine serbest yazıyla katılır; oyuncular "Öğretmen" iletisi görür, bildiremez', () => {
+  const c = createChat();
+  assert.equal(teacherChat(c, { matchPhase: 'playing', text: '   ', now: 1 }).reason, 'EMPTY');
+  assert.equal(teacherChat(c, { matchPhase: 'finished', text: 'x', now: 1 }).reason, 'CHAT_CLOSED');
+  disableChat(c);
+  assert.ok(teacherChat(c, { matchPhase: 'playing', text: 'Sınırları\u0000 kapatın', now: 2 }).ok);
+  assert.ok(sendChat(c, { matchPhase: 'playing', paused: false, color: BLACK, messageId: 'a', phraseId: 'hello', now: 3 }).reason === 'CHAT_DISABLED');
+  const forBlack = chatHistory(c, BLACK);
+  assert.equal(forBlack[0].text, 'Sınırları kapatın');
+  assert.equal(forBlack[0].teacher, true);
+  assert.equal(forBlack[0].mine, false);
+  muteChat(c, BLACK, true);
+  assert.equal(chatHistory(c, BLACK).length, 1, 'susturma öğretmeni gizlemez');
+  assert.equal(chatHistory(c, 'teacher')[0].mine, true);
+  assert.equal(reportChat(c, { color: BLACK, seq: 1, now: 4, matchId: 'm', players: { 1: 'a', 2: 'b' } }).reason, 'INVALID_REPORT');
+  assert.equal(teacherChat(c, { matchPhase: 'playing', text: 'x'.repeat(300), now: 5 }).message.text.length, 200);
 });
 
 await Promise.all(pending);

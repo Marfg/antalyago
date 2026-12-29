@@ -183,6 +183,12 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
 - Sonraki turun eşleşmesi yayınlanınca kayıt kendiliğinden kapanır. Ana ekranda "son kayıt hakkın var" notu çıkar.
 - Masa 7 ve 16, 28 Aralık'ta "İkisi de kaybetti (hükmen)" olarak düzeltildi.
 
+## 7i. Oyun sonu yardımı, öğretmen sohbeti ve karttan mesaj (2026-12-29)
+- **Pas sonrası rehber.** İlk pastan sonra iki oyuncu da "oyun sonu" kartını görür: sınırı açık noktalar (tahtada turuncu), tek nefesi kalmış gruplar ve rakip alanındaki ölü taş sayısı. Pas onay penceresi de açık noktaları sayar. Hamle yapılınca kart kalkar.
+- **Sayım motoru.** İki pastan sonra ölü taşlar önceden işaretli gelir (`core/tournament/countAssist.js`: robotun tohumlu rastgele oyun sonları + bölge kuralı; aynı konum hep aynı öneriyi verir). Oyuncular taşa dokunarak değiştirir; sonuç yine iki onayla kesinleşir. Öğretmen sayım/itiraz ekranında "Sayım motoru: X puan önde" tahminini görür (açık sınırlar sahiplikle sayılır); karar yalnız kolaylaşır.
+- **Masa sohbeti.** Öğretmen masa sohbetine kısa serbest yazıyla ya da hazır iletilerle katılır, oyuncuların bütün iletilerini görür. Oyuncular öğretmen iletisini "Öğretmen" adıyla, sarı şeritte görür; susturma onu gizlemez, bildirilemez. Öğrenciler yine yalnız hazır ifadelerle yazar (yeni: "Bence oyun bitti, pas veriyorum.", "Bence oyun bitmedi…", "Sınırda açık nokta var…", "Bu taşlar bence ölü.").
+- **Karttan mesaj.** Öğretmenin maç ekranında iki oyuncu kartında "✉ Mesaj yaz" var; mesaj öğrencinin maç ekranındaki "Hakemle mesajların" kutusuna ve kartına düşer.
+
 ## 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
 Tavsiye niteliğinde değerlendirildi. Uygulananlar:
 - Terimler: "Turnuvaya kayıt ol", "Oyuncu girişi", "Oyuncu kartım",

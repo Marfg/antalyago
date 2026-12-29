@@ -103,6 +103,7 @@ export function createClient(base = apiBase()) {
     matchView: id => get(`/api/match/${id}/view`),
     command: (id, type, args = {}) => post(`/api/match/${id}/command`, { type, requestId: rid(), ...args }),
     chat: (id, phraseId) => post(`/api/match/${id}/chat`, { messageId: rid(), phraseId }),
+    teacherChat: (id, text) => post(`/api/match/${id}/chat`, { text }),
     mute: (id, on) => post(`/api/match/${id}/chat/mute`, { on }),
     report: (id, seq, reason) => post(`/api/match/${id}/chat/report`, { seq, reason }),
     disableChat: id => post(`/api/match/${id}/chat/disable`),
