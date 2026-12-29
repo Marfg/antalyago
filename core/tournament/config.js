@@ -18,7 +18,8 @@ export const DEFAULT_RULES = Object.freeze({
   clock: Object.freeze({ initialMs: 20 * 60 * 1000, incrementMs: 10 * 1000 }),
   slotMinutes: 75,         // randevu planlama aralığı; maç bitirme sınırı değildir
   noShowWaitMinutes: 10,   // randevudan sonra gelmeyen öğretmene bildirilir; saati zaten işler
-  slotRounds: 5,           // her turda ortak saat aranır (tur 2 gün; günleri öğretmen her turdan sonra açar)
+  slotRounds: 1,           // yalnız 1. turda öğrenciler önceden saat seçer; 2. turdan sonra eşleşen rakipler
+                           // saati kendileri belirler (timeDeal). Turun 2 gününü öğretmen her turdan sonra açar.
   slotPicks: 3,            // öğrenci her tur için tam 3 uygun saat işaretler
   slotWindow: Object.freeze({ from: '18.00', to: '22.15' }), // oyun saatleri; son başlangıç = bitiş − slotMinutes (21.00)
   timezone: 'Europe/Istanbul',

@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.16';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.16';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.16';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.16';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.16';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.16';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.16';
-import { MSG_KINDS, NOTE_MAX, REPLY_PRESETS, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.16';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.16';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.17';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.17';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.17';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.17';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.17';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.17';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.17';
+import { MSG_KINDS, NOTE_MAX, REPLY_PRESETS, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.17';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.17';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -490,10 +490,15 @@ function registerStep(n) {
     const body = h('div', { class: 'tn-stack' });
     const err = errorBox();
     const rounds = openRounds();
-    const paint = () => (err.textContent = '', fill(body, ...(rounds.length ? rounds.map(r => slotPicker(r, availOf(r), paint)) : [h('section', { class: 'tn-card' }, h('p', { text: 'Öğretmen oyun günlerini henüz açmadı. Açınca kartından saatlerini seçeceksin.' }))])));
+    // Geç kayıtta saat seçimi olmayan tur: saat eşleşmeden sonra rakiple belirlenir.
+    const afterPairing = !rounds.length && (info.lateRound || 1) > (info.rules?.slotRounds ?? 5);
+    const paint = () => (err.textContent = '', fill(body, ...(rounds.length ? rounds.map(r => slotPicker(r, availOf(r), paint)) : [h('section', { class: 'tn-card' }, h('p', { text: afterPairing
+      ? `${info.lateRound}. turda önceden saat seçmezsin. Eşleşme yayınlanınca rakibinle maç saatini kartından birlikte belirlersin.`
+      : 'Öğretmen oyun günlerini henüz açmadı. Açınca kartından saatlerini seçeceksin.' }))])));
     paint();
     screen(...stepHeader(2, 'Ne zaman oynayabilirsin?'),
-      h('p', { text: `Her tur 2 gün sürer. Oynayabileceğin ${info.rules?.slotPicks || 3} saati sırayla seç: ilk dokunduğun 1. tercihin olur. Eşleşmen önce ikinizin de üst sıraya koyduğu saate yapılır.` }),
+      h('p', { text: afterPairing ? 'Her tur 2 gün sürer. Önce eşleşirsin; sonra rakibinle ikinize uyan saati teklif edip kabul edersiniz. Anlaşamazsanız eşleşmedeki saat geçerli olur.'
+        : `Her tur 2 gün sürer. Oynayabileceğin ${info.rules?.slotPicks || 3} saati sırayla seç: ilk dokunduğun 1. tercihin olur. Eşleşmen önce ikinizin de üst sıraya koyduğu saate yapılır.` }),
       h('p', { class: 'tn-note', text: `Oyunlar ${info.rules?.slotWindow?.from || '18.00'} ile ${info.rules?.slotWindow?.to || '22.00'} arasındadır. Bir oyun en çok 1 saat 15 dakika sürer. Saatler Türkiye saatidir.` }),
       body, err,
       h('div', { class: 'tn-row' }, btn('Geri', () => go('kayit-1'), 'tn-btn tn-ghost'), btn('Devam', () => {
@@ -707,7 +712,7 @@ function timeDealBox(next, refresh) {
     const day = h('select', { class: 'tn-input', id: 'tn-deal-day', 'aria-label': 'Gün' }, d.days.map(x => h('option', { value: x, text: dayOption(x) })));
     const time = h('input', { class: 'tn-input', id: 'tn-deal-time', type: 'time', min: d.window.from.replace('.', ':'), max: d.window.last.replace('.', ':'), step: 60, 'aria-label': 'Saat' });
     box.append(
-      h('p', { class: 'tn-note', text: `Rakibinle anlaştığınız saati seç: ${d.days.map(x => dayKey(istToMs(x, '12:00'))).join(' ya da ')}, ${d.window.from}–${d.window.last} arası istediğin dakika (ör. 19.34). Tek teklif hakkın var; rakibin kabul ederse saat kesinleşir.` }),
+      h('p', { class: 'tn-note', text: `Rakibinle anlaştığınız saati seç: ${d.days.map(x => dayKey(istToMs(x, '12:00'))).join(', ')} günlerinden birinde, ${d.window.from}–${d.window.last} arası istediğin dakika (ör. 19.34). Tek teklif hakkın var; rakibin kabul ederse saat kesinleşir. Teklifler maç saatinden 30 dakika öncesine kadar açık.` }),
       h('div', { class: 'tn-row' }, day, time),
       btn('Saat teklif et', async () => {
         if (!time.value) return showError(err, new Error('Bir saat seç.'));
@@ -733,12 +738,14 @@ async function card() {
     nextBox.append(h('h2', { text: 'Turnuva bitti' }), h('p', { text: `Sıralaman: ${me.final?.rank ?? '—'} · ${me.points} puan` }));
   } else if (next) {
     const when = next.startsAt ? `${dayKey(next.startsAt)} ${timeKey(next.startsAt)}` : 'Saat bekleniyor';
+    const dealOpen = next.timeDeal && !next.timeDeal.agreed && next.phase === 'scheduled' && (next.timeDeal.canPropose || next.timeDeal.awaitingMe || next.timeDeal.mine?.status === 'pending');
     nextBox.append(
       h('h2', { text: `${when} · Masa ${next.table}` }),
       h('p', { class: 'tn-big-text', text: `${colorTr(next.color)} oynuyorsun` }),
       h('p', { text: `Rakibin: ${next.opponent}` }),
       next.opponentName ? h('p', { class: 'tn-big-text tn-oppname', text: `${next.opponentName} · ${next.opponentSection}` }) : '',
       h('p', { class: 'tn-note', text: next.slotLabel || '' }),
+      dealOpen ? h('p', { class: 'tn-note', text: 'Bu saat eşleşmedeki saattir; rakibinle aşağıdan başka bir saatte anlaşabilirsiniz.' }) : '',
       next.timeDeal?.agreed ? '' : next.confirmed ? h('p', { class: 'tn-ok', text: 'Saati onayladın ✓' })
         : btn('Saati onayla', async () => { await api.confirmTime(next.matchId); card(); }, 'tn-btn'),
       btn('Maçıma gir', () => go(`mac-${next.matchId}`), 'tn-btn tn-primary tn-big'),
@@ -749,6 +756,7 @@ async function card() {
     const nextNo = (last?.round || 0) + 1;
     const nextAvail = me.availability[nextNo];
     const step = !me.round.current ? 'Eşleşmeler yayınlanınca masan ve rengin burada görünecek.'
+      : nextNo > (info.rules?.slotRounds ?? 5) ? `${nextNo}. turda önce eşleşirsin, sonra rakibinle maç saatini burada birlikte belirlersin. Öğretmen eşleşmeyi yayınlayınca masan, rengin ve rakibin burada görünecek.`
       : nextAvail && nextAvail.editable && !nextAvail.slots.length && !nextAvail.noneFit ? `${nextNo}. turun günleri açıldı. Önce aşağıdan oynayabileceğin saatleri seç; eşleşmen ondan sonra yayınlanır.`
       : nextAvail && (nextAvail.slots.length || nextAvail.noneFit) ? `${nextNo}. tur saatlerini seçtin ✓ Öğretmen eşleşmeyi yayınlayınca masan, rengin ve rakibin burada görünecek.`
       : `${nextNo}. turun günleri açılınca saatlerini seçeceksin; eşleşme ondan sonra yayınlanır.`;
@@ -801,7 +809,7 @@ async function card() {
       h('div', { class: 'tn-score' }, h('span', { text: `${me.round.current}/${me.round.total} tur` }), h('b', { text: `${me.points} puan` }),
         h('span', { class: 'tn-note', text: `${me.record?.wins ?? 0} galibiyet · ${me.record?.losses ?? 0} yenilgi${me.record?.byes ? ` · ${me.record.byes} bay` : ''}` }))),
     h('p', { class: 'tn-note tn-pointsnote', text: 'Puan nasıl hesaplanır? Her galibiyet 1 puan, yenilgi 0 puan. Bay geçen de 1 puan alır. Sıralama turnuva sonunda puana göre yapılır.' }),
-    ...(me.unreadMessages ? [msgBox, nextBox, availBox, hist] : [nextBox, availBox, hist, msgBox]),
+    ...(me.unreadMessages ? [msgBox, nextBox, editable ? availBox : null, hist] : [nextBox, editable ? availBox : null, hist, msgBox]),
     btn('Çıkış yap', async () => { await api.logout(); go(''); }, 'tn-btn tn-ghost'),
     h('p', { class: 'tn-note', text: 'Ortak bir cihazdaysan çıkış yapmayı unutma.' }));
 }
@@ -1420,7 +1428,8 @@ function lateRegistrationBox(d, body) {
 async function teacherEntries(body, filter = '') {
   const d = await T.entries();
   const rows = d.entries.filter(e => !filter || e.section === filter);
-  const slotRoundsOpen = Object.keys(d.slots || {}).map(Number).filter(r => (d.slots[r] || []).length);
+  // Yalnız öğrencinin önceden saat seçtiği turlar; sonraki turlarda saati rakipler eşleşmeden sonra belirler.
+  const slotRoundsOpen = Object.keys(d.slots || {}).map(Number).filter(r => (d.slots[r] || []).length && r <= (info.rules?.slotRounds ?? 5));
   const noSlot = d.entries.filter(e => e.active && slotRoundsOpen.some(r => !e.availability[r]?.count));
   const mismatch = d.entries.filter(e => e.listName && !sameName(e.listName, e.name));
   const unranked = d.entries.filter(e => e.active && slotRoundsOpen.some(r => e.availability[r]?.count && !e.availability[r]?.ranked));
@@ -1497,12 +1506,14 @@ async function teacherRound(body) {
           try { await T.slots(pick.round, prev.filter(y => y.id !== x.id).map(y => y.startsAt)); info = await api.info(); teacherRound(body); } catch (e) { showError(err, e); }
         }, 'tn-chip tn-chip-x', { 'aria-label': `${x.label} saatini kaldır`, disabled: published })))) : h('p', { class: 'tn-note', text: `${pick.round}. tur için henüz saat yok.` }),
       h('p', { class: 'tn-label', text: 'Adım 2 · Turun 2 günü' }),
-      h('p', { class: 'tn-note', text: `Her tur 2 gün sürer. Öğrenciler bu günlerdeki saatlerden ${info.rules.slotPicks || 3} tanesini işaretler; eşleşme ortak saate göre yapılır.` }),
+      h('p', { class: 'tn-note', text: pick.round > info.rules.slotRounds
+        ? `Bu turda öğrenciler önceden saat seçmez. Masalar açtığınız saatlere eşit dağıtılır (ör. cuma 20.00 ve cumartesi 20.00). Eşleşme yayınlanınca rakipler, yayının ertesi gününden turun son gününe kadar ${win.from} ile ${fromMin(lastStart)} arasında başka bir saat teklif edebilir; teklifler maç saatinden 30 dakika öncesine kadar açıktır.`
+        : `Her tur 2 gün sürer. Öğrenciler bu günlerdeki saatlerden ${info.rules.slotPicks || 3} tanesini işaretler; eşleşme ortak saate göre yapılır.` }),
       h('div', { class: 'tn-dates' }, days.map(ms => {
         const k = ymd(ms), on = pick.days.has(k), dp = dayParts(ms);
         return btn('', () => { on ? pick.days.delete(k) : pick.days.add(k); paintSlots(); }, `tn-date${on ? ' on' : ''}`, { 'aria-pressed': String(on), 'aria-label': `${dp.day} ${dp.month} ${dp.weekday}` });
       }).map((b, k) => { const dp = dayParts(days[k]); b.replaceChildren(h('span', { text: dayRel(days[k]) || new Intl.DateTimeFormat('tr-TR', { ...tz, weekday: 'short' }).format(days[k]) }), h('b', { text: dp.day }), h('span', { text: new Intl.DateTimeFormat('tr-TR', { ...tz, month: 'short' }).format(days[k]) })); return b; })),
-      h('p', { class: 'tn-label', text: `Adım 3 · Başlangıç saatleri (tam saatler, ${win.from}–${win.to})` }),
+      h('p', { class: 'tn-label', text: pick.round > info.rules.slotRounds ? 'Adım 3 · Eşleşmedeki saatler (masalar bunlara eşit dağıtılır; anlaşamayan masa kendi saatinde oynar)' : `Adım 3 · Başlangıç saatleri (tam saatler, ${win.from}–${win.to})` }),
       h('div', { class: 'tn-chips' }, [...new Set([...PRESET, ...pick.times])].sort().map(t => {
         const on = pick.times.has(t);
         return btn(t, () => { on ? pick.times.delete(t) : pick.times.add(t); paintSlots(); }, `tn-chip${on ? ' on' : ''}`, { 'aria-pressed': String(on) });
@@ -1533,7 +1544,7 @@ async function teacherRound(body) {
         : `${live.round + 1}. turun eşleşmesi bu tur kapanınca yapılır. Saatleri şimdiden açabilirsiniz.` }),
       h('a', { href: '#ogretmen/canli', text: 'Canlı masalara git →' }))
     : h('section', { class: 'tn-card' }, h('h2', { text: `${nextRound}. tur eşleşmesi` }),
-      h('p', { class: 'tn-note', text: nextRound <= info.rules.slotRounds ? 'Yalnız aynı gün ve saati işaretlemiş öğrenciler eşleşir; puan ve daha önce karşılaşmamış olma da gözetilir.' : 'Bu turda önce puan ve tekrar kuralına göre eşleşir; öğretmenin açtığı ilk saat önerilir.' }),
+      h('p', { class: 'tn-note', text: nextRound <= info.rules.slotRounds ? 'Yalnız aynı gün ve saati işaretlemiş öğrenciler eşleşir; puan ve daha önce karşılaşmamış olma da gözetilir.' : 'Bu turda önce puan ve tekrar kuralına göre eşleşir; öğrenciler önceden saat seçmez. Masalar açtığınız saatlere eşit dağıtılır; rakipler kartlarından maç saatinden 30 dakika öncesine kadar başka bir saatte anlaşabilir.' }),
       btn('Eşleşme oluştur', async () => { try { showDraft(out, (await T.draft()).round, body); } catch (e) { showError(err, e); } }, 'tn-btn tn-primary tn-big'),
       out));
 }

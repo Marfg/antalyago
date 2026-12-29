@@ -6,6 +6,9 @@
  * - Her oyuncunun tur başına TEK teklif hakkı vardır.
  * - Teklif, turun açık günlerinden birinde ve oyun aralığında (18.00–21.00) belirli
  *   bir dakikadır (ör. 19.34). En az PROPOSAL_LEAD_MS sonrası için verilir.
+ * - Teklif ve yanıt, masanın o anki maç saatinden PROPOSAL_LEAD_MS öncesine kadar açıktır.
+ * - Eşleşmeden sonra saat belirlenen turlarda (dealDays) günler, eşleşmenin yayınlandığı
+ *   günün ertesinden turun son gününe kadardır.
  * - Rakip kabul ederse saat kilitlenir; bir daha değişmez (yalnız öğretmen atayabilir).
  * - Rakip reddederse sıra ona geçer: o da kendi tek teklifini yapabilir.
  * - İki hak da tükenirse eşleşmedeki saat geçerli kalır.
@@ -46,6 +49,21 @@ export function windowOf(rules) {
 
 /** Turun teklif verilebilecek günleri: öğretmenin o tur için açtığı saatlerin günleri. */
 export const allowedDays = slots => [...new Set((slots || []).map(s => istDay(s.startsAt)))].sort();
+
+/**
+ * Eşleşmeden sonra saat belirlenen turun teklif günleri: yayın gününün ertesinden
+ * turun son açık gününe kadar her gün (ör. salı yayın, cuma–cumartesi saatler → çarşamba–cumartesi).
+ */
+export function dealDays(slots, publishedAt) {
+  const own = allowedDays(slots);
+  if (!own.length || !Number.isFinite(publishedAt)) return own;
+  const last = own.at(-1), out = [];
+  for (let ms = istToMs(istDay(publishedAt), '12:00') + 86400000; istDay(ms) <= last; ms += 86400000) out.push(istDay(ms));
+  return [...new Set([...out, ...own])].sort();
+}
+
+/** Teklif ve yanıtın kapandığı an: masanın maç saatinden PROPOSAL_LEAD_MS önce. */
+export const dealClosesAt = scheduledAt => scheduledAt - PROPOSAL_LEAD_MS;
 
 export const emptyDeal = () => ({ proposals: [], agreed: null });
 
