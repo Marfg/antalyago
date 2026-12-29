@@ -619,7 +619,10 @@ async function timeDealChecks(roundNo, base) {
   assert.ok(B && W && seats['2black'], 'masa 1 ve 2 oyuncuları');
   const id = B.next.matchId;
   assert.equal(B.next.timeDeal.canPropose, true);
-  assert.deepEqual(B.next.timeDeal.days.slice(0, 2), [day1, day2]);
+  // Saatsiz tur: yayının ertesi gününden turun son gününe kadar her gün.
+  const days = B.next.timeDeal.days;
+  assert.equal(days[0], istDay(Date.now() + 86400000), JSON.stringify(days));
+  assert.ok(days.includes(day1) && days.at(-1) === day2, JSON.stringify(days));
   const prop = (who, day, time) => post('/api/time-proposal', { matchId: id, day, time }, { token: who.tok });
   const resp = (who, accept) => post('/api/time-response', { matchId: id, accept }, { token: who.tok });
   assert.equal((await prop(B, day1, '17:30')).data.reason, 'OUT_OF_WINDOW');
@@ -744,7 +747,7 @@ await step('turlar arası yeni kayıt: listedeki kaydolmamış öğrenci 2. tur 
   assert.ok(row, 'listede geç kayıt işaretli');
   const ent = (await get('/api/teacher/entries', { token: teacher })).data.entries.find(e => e.id === row.entryId);
   assert.ok(!ent.availability[1]?.count, 'geçmiş turun saati alınmadı');
-  assert.equal(ent.availability[2].count, 1);
+  assert.ok(!ent.availability[2]?.count, '2. turda önceden saat seçilmez: saat eşleşmeden sonra rakiple belirlenir');
   // Bu deneme 16 kişilik tabloyu korumak için geç kaydı pasifleştirir; kapat-aç da sınanır.
   assert.equal((await post('/api/teacher/verify', { entryId: row.entryId, active: false }, { token: teacher })).status, 200);
   assert.equal((await post('/api/teacher/late-registration', { open: false }, { token: teacher })).status, 200);
@@ -762,11 +765,10 @@ await step('2–5. turlar taslak → yayın → sonuç → kapanış (3. turda o
       const s = await post('/api/teacher/slots', { round: r, startsAt: [base, base + 3600000, base + 7200000, base + 86400000] }, { token: teacher });
       assert.equal(s.status, 200);
       const ids = s.data.slots.map(x => x.id);
-      for (const st of students) {
-        const a = await post('/api/availability', { round: r, slots: [ids[0], ids[1], ids[2], ids[3]], noneFit: false }, { token: tokens.get(st.schoolNo) });
-        assert.equal(a.status, 200, JSON.stringify(a.data));
-        assert.equal(a.data.card.availability[r].slots.length, 3, 'sunucu en çok 3 saat saklar');
-      }
+      // 2. turdan sonra öğrenciler önceden saat seçmez; eşleşmeden sonra rakiple saat belirlenir.
+      const a = await post('/api/availability', { round: r, slots: [ids[0], ids[1], ids[2]], noneFit: false }, { token: tokens.get(students[0].schoolNo) });
+      assert.equal(a.status, 400, JSON.stringify(a.data));
+      assert.ok(!(await get('/api/info')).data.slots[r], 'öğrenciye saat seçimi gösterilmez');
     }
     const d = await post('/api/teacher/draft', {}, { token: teacher });
     assert.equal(d.status, 200, JSON.stringify(d.data));
@@ -774,6 +776,8 @@ await step('2–5. turlar taslak → yayın → sonuç → kapanış (3. turda o
     if (r === 2) {
       // 1. turda çoğu masa öğretmen kararıyla bitti, oyuncular "hazır" demedi: gelmeyen sayılırlar.
       // 1. masada iki oyuncu da hazır dedi ve oynadı: gelmeyen sayılmazlar.
+      assert.equal(d.data.round.slotMode, false, '2. tur saatsiz eşleşir');
+      assert.ok(d.data.round.pairs.every(p => p.slot && p.slotLabel), 'her masaya turun ilk saati yazılır');
       const away = d.data.round.absent;
       assert.ok(Array.isArray(away) && away.length >= 2 && away.length < 16, JSON.stringify(away));
       assert.ok(away.every(a => a.id && a.name), 'gelmeyenlerin adı öğretmen görünümünde');
@@ -787,7 +791,13 @@ await step('2–5. turlar taslak → yayın → sonuç → kapanış (3. turda o
       assert.equal(inf.registrationOpen, false, '2. tur yayınlanınca yeni kayıt kendiliğinden kapanır');
       assert.equal(inf.lateRound, null);
     }
-    if (r === 3) await timeDealChecks(3, base);
+    if (r === 3) {
+      // 4 saat açıldı: 8 masa bu saatlere sırayla, eşit (2'şer) dağıtılır.
+      const per = {};
+      for (const p of d.data.round.pairs) per[p.slot] = (per[p.slot] || 0) + 1;
+      assert.deepEqual(Object.values(per), [2, 2, 2, 2], JSON.stringify(per));
+      await timeDealChecks(3, base);
+    }
     await finishRound(r);
   }
   assert.equal((await post('/api/teacher/late-registration', { open: true }, { token: teacher })).status, 409, 'son turdan sonra yeni kayıt açılmaz');

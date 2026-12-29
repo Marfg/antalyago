@@ -220,7 +220,9 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
   await button(page, CAN.section).click();
   await button(page, 'Devam').click();
   await page.getByRole('heading', { name: 'Ne zaman oynayabilirsin?' }).waitFor();
-  const r1 = page.locator('section.tn-slotcard').nth(0), r2 = page.locator('section.tn-slotcard').nth(1);
+  // Yalnız 1. turun saatleri önceden seçilir; 2. turdan sonra saat eşleşmeden sonra rakiple belirlenir.
+  assert(await page.locator('section.tn-slotcard').count() === 1, 'kayıtta yalnız 1. turun saati seçilir');
+  const r1 = page.locator('section.tn-slotcard').nth(0);
   await r1.getByText('Oynayabileceğin 3 saati sırayla seç: ilk dokunduğun 1. tercihin olur.').waitFor();
   await r1.locator('button.tn-time').nth(0).click();
   await button(page, 'Devam').click();
@@ -234,9 +236,7 @@ await test('kayıt sihirbazı: ad, numara, şube, saat; şifre uyuşmazlığı u
   assert(await r1.locator('button.tn-time').nth(1).locator('.tn-time-check').innerText() === '1', 'sıra kaydı');
   await r1.locator('button.tn-time').nth(0).click();                       // yeniden ekle: artık 3. tercih
   assert(await r1.locator('button.tn-time').nth(0).locator('.tn-time-check').innerText() === '3', 'yeniden eklenen sona gider');
-  await r2.locator('button.tn-time').first().click();
   await r1.getByText(/3 tercihin hazır/).waitFor();
-  await r2.getByText(/1 tercihin hazır/).waitFor();
   await shot(page, '2-kayit-saat');
   await button(page, 'Devam').click();
   await page.locator('#tn-pin').fill(CAN.pin);
@@ -278,7 +278,7 @@ for (const st of OTHERS) {
   await call('POST', '/api/register', { body: {
     name: await seal(st.name, info.teacherKey), nameCheck: st.name, schoolNo: st.schoolNo, schoolNoSealed: await seal(st.schoolNo, info.teacherKey),
     section: st.section, pin: st.pin, pinRepeat: st.pin,
-    availability: { 1: { slots: [info.slots[1][0].id] }, 2: { slots: [info.slots[2][0].id] } },
+    availability: { 1: { slots: [info.slots[1][0].id] } },
   } });
 }
 

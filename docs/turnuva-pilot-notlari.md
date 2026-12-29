@@ -196,6 +196,13 @@ Canlı pilot: 20 Aralık 2026, antalyago.net/turnuva.html. Öğrenci grubu
 - Eşleştirmede gelmeyen–gelen masasına puan farkından ağır ceza (`ABSENT_W`) verilir; eşleşen kişi sayısı ve ortak saat kuralı yine önce gelir. Aynı puanda bay önce gelenlere verilir.
 - Öğretmen taslağında "gelmedi" etiketi ve kaç gelmeyen–gelmeyen masa oluştuğu görünür. Turlar arası yeni kayıtlar gelmeyen sayılmaz (önceki turda masaları yoktu).
 
+## 7k. 2. turdan sonra saat eşleşmeden sonra belirlenir (2026-12-29)
+
+- `slotRounds: 1`: yalnız 1. turda öğrenciler önceden saat seçti. 2. turdan sonra eşleşme puan ve tekrar kuralıyla yapılır (ortak saat aranmaz).
+- Öğretmen eşleşmedeki saatleri açar (2. tur: cuma 20.00 ve cumartesi 20.00); masalar bu saatlere sırayla, eşit dağıtılır. Rakipler kartlarındaki "Rakibinle ortak maç saati" kutusundan birer teklif hakkıyla saat belirler (`timeDeal.js`); anlaşamazlarsa masanın saati geçerli kalır.
+- Teklif günleri yayının ertesi gününden turun son gününe kadardır (`dealDays`; salı yayın → çarşamba–cumartesi), saat 18.00–21.00. Teklif ve yanıt masanın maç saatinden 30 dakika öncesine kadar açıktır (`dealClosesAt`).
+- Öğrenciye kayıtta ve kartında sonraki turlar için saat seçimi gösterilmez; öğretmenin Kayıtlar listesi bu turlar için saat uyarısı vermez.
+
 ## 8. Dış değerlendirme (başka bir ajan, 20 Aralık)
 Tavsiye niteliğinde değerlendirildi. Uygulananlar:
 - Terimler: "Turnuvaya kayıt ol", "Oyuncu girişi", "Oyuncu kartım",

@@ -878,6 +878,18 @@ test('Web Push: abonelik silinmişse (410) "gone" döner', async () => {
 });
 
 const TD = await import('../core/tournament/timeDeal.js');
+test('2. tur saat teklifi: salı yayın, cuma/cumartesi 20.00 → çarşamba–cumartesi; maçtan 30 dk önce kapanır', () => {
+  const fri = TD.istToMs('2027-01-01', '20:00'), sat = TD.istToMs('2027-01-02', '20:00');
+  const published = TD.istToMs('2026-12-29', '15:00');
+  assert.deepEqual(TD.dealDays([{ startsAt: fri }, { startsAt: sat }], published), ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']);
+  assert.deepEqual(TD.dealDays([{ startsAt: fri }], undefined), ['2027-01-01'], 'yayın yoksa yalnız açık günler');
+  assert.equal(TD.dealClosesAt(fri), TD.istToMs('2027-01-01', '19:30'));
+  const rules = createTournamentConfig({ id: 't' }).rules;
+  const days = TD.dealDays([{ startsAt: fri }, { startsAt: sat }], published);
+  const d = TD.emptyDeal();
+  assert.ok(TD.propose(d, 'black', TD.istToMs('2026-12-30', '18:00'), { days, rules, now: published }).ok, 'çarşamba 18.00 teklif edilebilir');
+  assert.equal(TD.propose(TD.emptyDeal(), 'black', TD.istToMs('2027-01-03', '19:00'), { days, rules, now: published }).code, 'BAD_DAY');
+});
 test('Ortak saat teklifi: tek hak, red sırası rakibe geçer, kabul kilitler', () => {
   const rules = createTournamentConfig({ id: 't' }).rules;
   const days = ['2026-12-24', '2026-12-25'];

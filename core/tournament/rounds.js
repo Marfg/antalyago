@@ -11,8 +11,8 @@
  * aynı masalar döner, kopya oluşmaz. Sonuçlar maç kimliğiyle tutulur: kesinti
  * sonrası tekrar gönderim ikinci kez puan yazmaz.
  */
-import { pairRound, buildHistory, checkFeasibility } from './pairing.js?v=2026-12-21.16';
-import { computeStandings } from './standings.js?v=2026-12-21.16';
+import { pairRound, buildHistory, checkFeasibility } from './pairing.js?v=2026-12-21.17';
+import { computeStandings } from './standings.js?v=2026-12-21.17';
 
 const no = (reason, extra = {}) => ({ ok: false, reason, ...extra });
 

@@ -13,19 +13,19 @@
  *  - Denetim kaydında şifre ve okul numarası yoktur.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.16';
-import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.16';
-import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors, applyCorrection } from '../../core/tournament/rounds.js?v=2026-12-21.16';
-import { noShowPlayers } from '../../core/tournament/pairing.js?v=2026-12-21.16';
-import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.16';
-import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.16';
-import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.16';
-import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.16';
-import { json, fail, readJson } from './http.js?v=2026-12-21.16';
-import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.16';
-import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.16';
-import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.16';
-import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.16';
+import { createTournamentConfig } from '../../core/tournament/config.js?v=2026-12-21.17';
+import { validateRegistration, nameCheckForm, namesMatch, registerEntry, assignNickname, changeAnimal, rulesSummary, rulesDetail, MESSAGES, createRegistry } from '../../core/tournament/registration.js?v=2026-12-21.17';
+import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, swapColors, applyCorrection } from '../../core/tournament/rounds.js?v=2026-12-21.17';
+import { noShowPlayers } from '../../core/tournament/pairing.js?v=2026-12-21.17';
+import { standingsCsv } from '../../core/tournament/standings.js?v=2026-12-21.17';
+import { hashPin, verifyPin, verifyTeacherPassword, verifyTotp, randomHex, sha256Hex, schoolNoKey, sealForServer, openForServer } from './crypto.js?v=2026-12-21.17';
+import { isPublicJwk, isWrappedKey, isSealed } from '../../core/tournament/seal.js?v=2026-12-21.17';
+import { tournamentToJSON, tournamentFromJSON, registryToJSON, registryFromJSON } from './serialize.js?v=2026-12-21.17';
+import { json, fail, readJson } from './http.js?v=2026-12-21.17';
+import { cleanSubscription, vapidPublicKey, sendPush } from './webpush.js?v=2026-12-21.17';
+import { MSG_KINDS, REPLY_PRESETS, validateMessage, cleanNote } from '../../core/tournament/messages.js?v=2026-12-21.17';
+import { toSgf, fileSlug } from '../../core/tournament/sgf.js?v=2026-12-21.17';
+import { emptyDeal, propose, respond, teacherSet, dealView, allowedDays, dealDays, dealClosesAt, istDay, istToMs, windowOf } from '../../core/tournament/timeDeal.js?v=2026-12-21.17';
 
 /** Hakem çağrısının öğretmene gidecek metni (öğrenci adı yok). */
 const ALERT_TEXT = reason => {
@@ -565,12 +565,15 @@ export class TournamentObject extends DurableObject {
 
   /** Teklif kuralları için bağlam: turun günleri, oyun aralığı, maçın hâlâ açık olup olmadığı. */
   dealCtx(m, now) {
-    const days = allowedDays(this.slots[m.round]);
+    // Eşleşmeden sonra saat belirlenen turlarda: yayının ertesi gününden turun son gününe kadar.
+    const publishedAt = this.t.rounds.find(x => x.no === m.round)?.publishedAt;
+    const days = m.round > this.cfg.rules.slotRounds ? dealDays(this.slots[m.round], publishedAt) : allowedDays(this.slots[m.round]);
     return {
       days: days.length ? days : [istDay(m.scheduledAt)],
       rules: this.cfg.rules,
       now,
-      open: (!m.summary || m.summary.phase === 'scheduled') && now < m.scheduledAt,
+      // Teklif ve yanıt maç saatinden 30 dakika öncesine kadar.
+      open: (!m.summary || m.summary.phase === 'scheduled') && now < dealClosesAt(m.scheduledAt),
     };
   }
 
@@ -961,10 +964,15 @@ export class TournamentObject extends DurableObject {
     const seed = body?.seed || randomHex(6);
     const r = draftRound(this.t, { participants: this.participants(roundNo), seed, now, absent: this.absentFrom(roundNo - 1) });
     if (!r.ok) return json(r, 409);
-    // 3.–5. turlar: önce puanla eşleştirilir, sonra öğretmenin açtığı ilk saat önerilir.
+    // Saatsiz turlar: önce puanla eşleştirilir; masalar öğretmenin açtığı saatlere sırayla, eşit dağıtılır
+    // (ör. cuma 20.00 ve cumartesi 20.00: tek masalar cuma, çift masalar cumartesi). Rakipler sonra başka saatte anlaşabilir.
     if (!r.round.slotMode) {
-      const first = (this.slots[roundNo] || [])[0];
-      for (const p of r.round.pairing.pairs) { p.slot = first ? first.id : null; p.alternatives = (this.slots[roundNo] || []).slice(1).map(s => s.id); }
+      const list = [...(this.slots[roundNo] || [])].sort((a, b) => a.startsAt - b.startsAt);
+      r.round.pairing.pairs.forEach((p, k) => {
+        const s = list.length ? list[k % list.length] : null;
+        p.slot = s ? s.id : null;
+        p.alternatives = list.filter(x => x.id !== p.slot).map(x => x.id);
+      });
     }
     this.audit('draftRound', { round: roundNo, draftVersion: r.round.draftVersion, seed }, now);
     await this.saveCore();

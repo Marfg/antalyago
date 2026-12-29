@@ -12,9 +12,9 @@
  * olduğu için `registerEntry` orada atomiktir: aynı numarayla eşzamanlı iki
  * başvurudan yalnız biri kart oluşturur, ikincisi mevcut kaydı değiştirmez.
  */
-import { isValidSection } from './config.js?v=2026-12-21.16';
-import { isSealed } from './seal.js?v=2026-12-21.16';
-import { seededRandom } from './pairing.js?v=2026-12-21.16';
+import { isValidSection } from './config.js?v=2026-12-21.17';
+import { isSealed } from './seal.js?v=2026-12-21.17';
+import { seededRandom } from './pairing.js?v=2026-12-21.17';
 
 export const MESSAGES = Object.freeze({
   NAME_REQUIRED: 'Adını ve soyadını yaz.',
@@ -193,9 +193,9 @@ export function rulesDetail(config) {
   const r = config.rules;
   const win = r.slotWindow || { from: '18.00', to: '22.00' };
   return [
-    ['Maç saatleri', `Her tur için öğretmen 2 gün açar. Maçlar ${win.from} ile ${win.to} arasındadır. Sen ${r.slotPicks || 3} uygun saat işaretlersin; aynı saati işaretlemiş iki oyuncu eşleşir. Eşleşmeler maçtan bir gün önce okul panosuna asılır ve kartında görünür.`],
+    ['Maç saatleri', `Her tur için öğretmen 2 gün açar. Maçlar ${win.from} ile ${win.to} arasındadır. ${r.slotRounds > 1 ? `İlk ${r.slotRounds} turda` : 'İlk turda'} ${r.slotPicks || 3} uygun saat işaretlersin; aynı saati işaretlemiş iki oyuncu eşleşir. Sonraki turlarda önce eşleşirsin, sonra rakibinle maç saatini kartından birlikte belirlersin: ikinizin de birer saat teklifi hakkı var; anlaşamazsanız eşleşmedeki saat geçerli olur. Eşleşmeler kartında görünür.`],
     ['Bir maç ne kadar sürer?', `Her oyuncunun ${r.clock.initialMs / 60000} dakikası vardır ve her hamlede ${r.clock.incrementMs / 1000} saniye eklenir; bu yüzden ${r.slotMinutes} dakika ayırman yeterli olur ama kesin bitiş saati değildir. Süren biterse oyunu kaybedersin.`],
-    ['Eşleştirme', 'İlk turda rastgele, sonraki turlarda puanı yakın ve daha önce karşılaşmamış oyuncular eşleşir. Ortak saat bulunamazsa öğretmen yeni saat önerir.'],
+    ['Eşleştirme', 'İlk turda rastgele, sonraki turlarda puanı yakın ve daha önce karşılaşmamış oyuncular eşleşir. Önceki turda maçına gelmeyenler önce kendi aralarında eşleşir.'],
     ['Sayım', 'Çin tipi alan sayımı: tahtadaki canlı taşların ve çevrelediğin boş noktaların sayılır. İki taraf pas verince sayım başlar; sınırlar kapanmadıysa "Oyuna devam et" ile oyuna dönebilirsiniz. Anlaşamazsanız hakem karar verir.'],
     ['Handikap', 'Handikap yoktur; herkes eşit başlar.'],
     ['Puan eşitliği', 'Toplam puan eşitse önce SOS (rakiplerinin toplam puanı), sonra SODOS (yendiğin rakiplerin toplam puanı) bakılır. Bay turu bu hesaba rakip puanı eklemez.'],
