@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.14';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.14';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.14';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.14';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.14';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.14';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.14';
-import { MSG_KINDS, NOTE_MAX, REPLY_PRESETS, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.14';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.14';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.15';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.15';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.15';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.15';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.15';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.15';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.15';
+import { MSG_KINDS, NOTE_MAX, REPLY_PRESETS, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.15';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.15';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -189,7 +189,7 @@ function messageThread(thread, { mineLabel = 'Sen', teacherLabel = 'Öğretmen' 
     h('time', { text: `${dayKey(m.at)} ${timeKey(m.at)}` }))));
 }
 
-/** Öğretmen bir öğrenciye mesaj başlatır (maç ekranındaki oyuncu kartından). Öğrenci kartında ve maç ekranında görür. */
+/** Öğretmen bir öğrenciye mesaj başlatır (Kayıtlar listesinden ya da maç ekranındaki oyuncu kartından). Öğrenci kartında ve maç ekranında görür. */
 function teacherMessageDialog(playerId, who) {
   return new Promise(resolve => {
     const err = h('p', { class: 'tn-error', role: 'alert' });
@@ -1424,6 +1424,7 @@ async function teacherEntries(body, filter = '') {
   const noSlot = d.entries.filter(e => e.active && slotRoundsOpen.some(r => !e.availability[r]?.count));
   const mismatch = d.entries.filter(e => e.listName && !sameName(e.listName, e.name));
   const unranked = d.entries.filter(e => e.active && slotRoundsOpen.some(r => e.availability[r]?.count && !e.availability[r]?.ranked));
+  const status = h('p', { class: 'tn-note', role: 'status' });
   fill(body, 
     h('div', { class: 'tn-row tn-between' },
       h('p', { text: `${d.entries.filter(e => e.active).length} aktif kayıt` }),
@@ -1434,14 +1435,17 @@ async function teacherEntries(body, filter = '') {
       h('p', { class: 'tn-note', text: 'Kartlarında "saatlerini yeniden seç" bildirimi görünüyor. Seçmezlerse eski seçimleri, işaretledikleri sırayla kullanılır.' })) : null,
     mismatch.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: `Listedeki adla uyuşmayan kayıt: ${mismatch.length}` }), h('p', { class: 'tn-note', text: 'Numara listede var ama yazılan ad farklı. Öğrenciyle konuşup doğrulayın.' })) : null,
     noSlot.length ? h('section', { class: 'tn-card tn-warn' }, h('b', { text: `Uygun saat bildirmeyen ya da "Hiçbiri uymuyor" diyen: ${noSlot.length}` }), h('p', { text: noSlot.map(e => `${e.name} (${e.section})`).join(', ') })) : null,
-    h('p', { class: 'tn-note', text: 'İlk eşleştirmeden önce kayıtları sınıf listesiyle karşılaştırıp "Doğrulandı" işaretleyin.' }),
+    h('p', { class: 'tn-note', text: 'İlk eşleştirmeden önce kayıtları sınıf listesiyle karşılaştırıp "Doğrulandı" işaretleyin. "✉ Mesaj" ile öğrenciye yazabilirsiniz; mesaj öğrencinin kartında görünür, yanıtı Mesajlar sekmesine gelir.' }),
+    status,
     h('div', { class: 'tn-scroll' }, h('table', { class: 'tn-table' },
       h('thead', {}, h('tr', {}, ['Ad soyad', 'No', 'Şube', 'Takma ad', 'Saatler', 'Doğrulandı', ''].map(t => h('th', { text: t })))),
       h('tbody', {}, rows.map(e => h('tr', { class: e.active ? '' : 'tn-off' },
         h('td', {}, e.name, e.listName && !sameName(e.listName, e.name) ? h('span', { class: 'tn-mismatch', text: ` ⚠ listede: ${e.listName}` }) : null), h('td', { text: e.schoolNo }), h('td', { text: e.section }), h('td', { text: e.nickname }),
         h('td', { text: slotRoundsOpen.map(r => `${r}: ${e.availability[r]?.noneFit ? 'yok' : String(e.availability[r]?.count ?? 0)}`).join(' · ') || '—' }),
         h('td', {}, h('input', { type: 'checkbox', checked: e.verified, 'aria-label': `${e.name} doğrulandı`, onchange: ev => T.verify(e.id, ev.target.checked) })),
-        h('td', {}, btn(e.resetPending ? 'Sıfırlama açık' : 'Şifre sıfırla', async () => {
+        h('td', { class: 'tn-acts' }, e.active ? btn('✉ Mesaj', async () => {
+          if (await teacherMessageDialog(e.id, e.name)) status.textContent = `Mesaj ${e.name} adlı öğrenciye gitti.`;
+        }, 'tn-btn tn-small tn-emsg', { 'aria-label': `${e.name} adlı öğrenciye mesaj yaz` }) : null, btn(e.resetPending ? 'Sıfırlama açık' : 'Şifre sıfırla', async () => {
           if (await confirmDialog(`${e.name} için şifre sıfırlama başlatılsın mı? Öğrenciyi okulda tanıdığınızdan emin olun. Açık oturumları kapanır.`, 'Başlat')) { await T.resetPin(e.id); teacherEntries(body, filter); }
         }, 'tn-btn tn-small tn-ghost'))))))));
 }
