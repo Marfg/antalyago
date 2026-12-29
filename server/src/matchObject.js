@@ -14,12 +14,13 @@
  * gönderir, geri sayım ekranda yapılır.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf, correctResult, resultView } from '../../core/tournament/match.js?v=2026-12-21.12';
-import { createChat, sendChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-21.12';
-import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-21.12';
-import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-21.12';
-import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-21.12';
-import { json, fail } from './http.js?v=2026-12-21.12';
+import { createMatch, applyCommand, tick, publicView, nextAlarm, noShowAt, resultRecord, scoreOf, colorOf, correctResult, resultView } from '../../core/tournament/match.js?v=2026-12-21.13';
+import { estimate } from '../../core/tournament/countAssist.js?v=2026-12-21.13';
+import { createChat, sendChat, teacherChat, chatHistory, muteChat, reportChat, disableChat, systemMessage, clearChatOnFinish, PHRASES } from '../../core/tournament/chat.js?v=2026-12-21.13';
+import { BLACK, WHITE, colorName, xyOf, countingIssues } from '../../core/tournament/rules.js?v=2026-12-21.13';
+import { remainingAt } from '../../core/tournament/clock.js?v=2026-12-21.13';
+import { matchToJSON, matchFromJSON, chatToJSON, chatFromJSON } from './serialize.js?v=2026-12-21.13';
+import { json, fail } from './http.js?v=2026-12-21.13';
 
 const REPORT_RETRY_MS = 10000;
 
@@ -150,13 +151,18 @@ export class MatchObject extends DurableObject {
   }
 
   async chatSend(actor, body, now) {
+    if (actor?.role === 'teacher') {
+      const t = teacherChat(this.chat, { matchPhase: this.match.phase, text: body?.text, now });
+      if (t.ok) { await this.save(); this.broadcast(now, { skipPublic: true }); }
+      return json(t, t.ok ? 200 : t.reason === 'EMPTY' ? 400 : 409);
+    }
     const r = sendChat(this.chat, {
       matchPhase: this.match.phase, paused: this.match.paused, color: this.colorFor(actor),
       messageId: String(body?.messageId || ''), phraseId: String(body?.phraseId || ''), now,
     });
     if (r.ok && !r.duplicate) {
       await this.save();
-      this.broadcast(now, { playersOnly: true });
+      this.broadcast(now, { skipPublic: true });
     }
     return json(r, r.ok ? 200 : r.reason === 'FORBIDDEN' ? 403 : 409);
   }
@@ -202,11 +208,33 @@ export class MatchObject extends DurableObject {
       paused: m.paused,
       refereeRequested: m.referee.requested,
       counting: m.counting ? this.countingView() : null,
+      endHint: this.endHintView(),
       chat: m.phase === 'finished' ? [] : chatHistory(this.chat, color),
       chatMuted: this.chat.muted[color],
       chatDisabled: this.chat.disabled,
       phrases: Object.entries(PHRASES).map(([id, p]) => ({ id, text: p.text, phases: p.phases })),
     };
+  }
+
+  /** İlk pastan sonra, oyun sürerken: oyun sonu ipuçları. */
+  endHintView() {
+    const m = this.match, e = m.endHint;
+    if (!e || m.phase !== 'playing') return null;
+    const xy = p => xyOf(m.board.size, p);
+    return {
+      by: colorName(e.by),
+      open: e.open.map(xy),
+      atari: e.atari.map(a => ({ color: colorName(a.color), stones: a.stones.map(xy), liberty: xy(a.liberty) })),
+      dead: e.dead.length,
+    };
+  }
+
+  /** Öğretmene: motorun tahmini sonucu (açık sınırlar sahiplikle sayılır). Sonucu belirlemez. */
+  estimateView() {
+    const m = this.match;
+    if (!m.counting?.ownership) return null;
+    const s = estimate(m.board.grid, m.board.size, m.counting.dead, m.counting.ownership, m.rules.komi);
+    return { winner: colorName(s.winner), black: s.black, white: s.white, margin: s.margin };
   }
 
   countingView() {
@@ -216,6 +244,7 @@ export class MatchObject extends DurableObject {
     return {
       dead: [...m.counting.dead].map(xy),
       deadVersion: m.counting.deadVersion,
+      suggested: m.counting.suggested || 0,
       confirmed: { black: m.counting.confirmed[BLACK] === m.counting.deadVersion, white: m.counting.confirmed[WHITE] === m.counting.deadVersion },
       preview: { black: s.black, white: s.white, winner: colorName(s.winner), margin: s.margin },
       blackArea: s.area.blackArea.map(xy),
@@ -248,7 +277,11 @@ export class MatchObject extends DurableObject {
       paused: m.paused,
       referee: m.referee,
       noShow: this.meta.noShow,
-      counting: m.counting ? this.countingView() : null,
+      counting: m.counting ? { ...this.countingView(), estimate: this.estimateView() } : null,
+      endHint: this.endHintView(),
+      blackId: m.players[BLACK],
+      whiteId: m.players[WHITE],
+      chat: m.phase === 'finished' ? [] : chatHistory(this.chat, 'teacher'),
       chatDisabled: this.chat.disabled,
     };
   }
@@ -291,7 +324,7 @@ export class MatchObject extends DurableObject {
     return new Response(null, { status: 101, webSocket: client, headers: protocol ? { 'Sec-WebSocket-Protocol': protocol } : {} });
   }
 
-  broadcast(now, { playersOnly = false } = {}) {
+  broadcast(now, { playersOnly = false, skipPublic = playersOnly } = {}) {
     let publicMsg = null;
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment() || {};
@@ -300,7 +333,7 @@ export class MatchObject extends DurableObject {
           ws.send(JSON.stringify({ type: 'state', view: this.playerView(a.color, now) }));
         } else if (!playersOnly && a.role === 'teacher') {
           ws.send(JSON.stringify({ type: 'state', view: this.teacherView(now) }));
-        } else if (!playersOnly && a.role === 'public') {
+        } else if (!skipPublic && a.role === 'public') {
           publicMsg ??= JSON.stringify({ type: 'state', view: this.viewFor(null, now) });
           ws.send(publicMsg);
         }

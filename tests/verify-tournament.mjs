@@ -438,7 +438,17 @@ await test('öğretmenin maç ekranında gerçek ad ve şube görünür', async 
   await page.getByRole('heading', { name: 'Hamle inceleme' }).waitFor();
   const blackEntry = ALL.find(s => s.name === table.black);
   await page.getByText(`${blackEntry.name} · ${blackEntry.section} (${table.blackNick})`).waitFor();
-  assert(await page.locator('.tn-chat:not([hidden])').count() === 0, 'öğretmen sohbet panelini görmemeli');
+  // Öğretmen masa sohbetine katılır; oyuncu kartından öğrenciye mesaj başlatabilir.
+  const tchat = page.locator('.tn-chat:not([hidden])');
+  await tchat.waitFor();
+  if (!(await tchat.locator('input.tn-input').count())) await tchat.locator('.tn-chattoggle').click();
+  await tchat.locator('input.tn-input').fill('Sizi izliyorum, iyi oyunlar.');
+  await tchat.getByRole('button', { name: 'Gönder', exact: true }).click();
+  await tchat.getByText('Sizi izliyorum, iyi oyunlar.').waitFor();
+  assert(await page.locator('.tn-pcard .tn-pmsg').count() === 2, 'iki oyuncu kartında "Mesaj yaz"');
+  await shot(page, '4d-ogretmen-sohbet');
+  if (!(await black.locator('.tn-chat .tn-msgs').count())) await black.locator('.tn-chattoggle').click();
+  await black.locator('.tn-chat li.tn-teacher', { hasText: 'Sizi izliyorum, iyi oyunlar.' }).waitFor();
 });
 
 await test('oyuncu hakem çağırınca sorunu seçip yazar; öğretmen panelinde kırmızı şerit çıkar; bildirim ayar kartı görünür', async () => {
@@ -493,10 +503,14 @@ const passBoth = async () => {
   await button(black, 'Pas').click();
   await dialogYes(black, 'Pas ver').click();
   await white.getByText('Son hamle: Siyah pas').waitFor();
+  await white.locator('.tn-endhint').getByText('Rakibin pas verdi: oyunun bittiğini düşünüyor.').waitFor();
+  await black.locator('.tn-endhint').getByText('Pas verdin. Sıra rakibinde.').waitFor();
+  await shot(white, 'pas-ipucu');
   await button(white, 'Pas').click();
-  await white.getByText(/Rakibin pas verdi/).waitFor();
+  await white.locator('dialog.tn-dialog').getByText(/Rakibin pas verdi/).waitFor();
   await dialogYes(white, 'Pas ver').click();
   for (const p of [black, white]) await p.getByText(/Sayım: ölü taşlara dokunarak/).waitFor();
+  await black.locator('.tn-actions').getByText('Sayım başladı.', { exact: true }).waitFor();
 };
 
 await test('oyuncu kartları avatarlı, sohbet tahtanın altında', async () => {

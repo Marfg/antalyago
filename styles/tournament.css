@@ -173,6 +173,10 @@ label { font-weight: 600; color: var(--text-primary); margin-top: 4px; }
 .tn-msgs li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; padding: 6px 10px; border-radius: 10px; background: var(--surface-soft); }
 .tn-msgs li.tn-mine { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
 .tn-msgs li.tn-sys { background: transparent; color: var(--text-muted); font-style: italic; }
+.tn-msgs li.tn-teacher { background: color-mix(in srgb, #f2b705 22%, var(--surface)); border-left: 4px solid #d99a00; }
+.tn-chat .tn-row .tn-input { flex: 1 1 200px; }
+.tn-pmsg { margin-top: 4px; }
+.tn-endhint .tn-steps { margin: 4px 0 6px; padding-left: 1.3em; display: grid; gap: 6px; }
 .tn-who { font-weight: 700; font-size: .85rem; }
 .tn-msgs time { margin-left: auto; font-size: .78rem; color: var(--text-muted); }
 .tn-phrases { display: flex; flex-wrap: wrap; gap: 6px; }

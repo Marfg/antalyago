@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.12';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.12';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.12';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.12';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.12';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.12';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.12';
-import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.12';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.12';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.13';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.13';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.13';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.13';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.13';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.13';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.13';
+import { MSG_KINDS, NOTE_MAX, REPLY_PRESETS, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.13';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.13';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -188,6 +188,62 @@ function messageThread(thread, { mineLabel = 'Sen', teacherLabel = 'Öğretmen' 
     h('span', { text: m.from === 'teacher' ? m.text : `${m.table ? `${m.table}. masa · ` : ''}${m.kindText}${m.note ? `: ${m.note}` : ''}` }),
     h('time', { text: `${dayKey(m.at)} ${timeKey(m.at)}` }))));
 }
+
+/** Öğretmen bir öğrenciye mesaj başlatır (maç ekranındaki oyuncu kartından). Öğrenci kartında ve maç ekranında görür. */
+function teacherMessageDialog(playerId, who) {
+  return new Promise(resolve => {
+    const err = h('p', { class: 'tn-error', role: 'alert' });
+    const text = h('textarea', { class: 'tn-input tn-note-input', maxlength: String(NOTE_MAX), rows: '3', 'aria-label': 'Mesaj', placeholder: 'Kısa mesaj yaz (en çok 200 harf).' });
+    const send = btn('Gönder', async () => {
+      if (!text.value.trim()) { err.textContent = 'Mesaj boş olamaz.'; return; }
+      send.disabled = true;
+      try { await T.reply(playerId, text.value.trim()); d.close(); resolve(true); }
+      catch (e) { err.textContent = e.message; send.disabled = false; }
+    }, 'tn-btn tn-primary');
+    const d = h('dialog', { class: 'tn-dialog tn-msgdialog' },
+      h('h2', { text: `${who} adlı öğrenciye mesaj` }),
+      h('p', { class: 'tn-note', text: 'Yalnız bu öğrenci görür: maç ekranında ve oyuncu kartında. Hazır yanıtlardan birine dokunabilir ya da yazabilirsiniz.' }),
+      h('div', { class: 'tn-phrases' }, REPLY_PRESETS.map(p => btn(p, () => { text.value = p; text.focus(); }, 'tn-chip'))),
+      text, err,
+      h('div', { class: 'tn-row' }, btn('Vazgeç', () => { d.close(); resolve(false); }, 'tn-btn tn-ghost'), send));
+    d.addEventListener('close', () => d.remove());
+    document.body.append(d);
+    d.showModal();
+  });
+}
+
+/**
+ * İlk pastan sonra oyun sonu rehberi. Pas veren beklediğini, sırası gelen
+ * neyi kontrol edeceğini görür. Turuncu noktalar tahtada da işaretlidir.
+ */
+function endHintCard(v, me) {
+  const e = v.endHint;
+  const pts = list => list.map(p => coordName(p.x, p.y)).join(', ');
+  const mine = e.by === me;
+  const steps = [];
+  if (e.open.length) steps.push(`Sınır açık: turuncu noktalar (${pts(e.open)}) iki renge de değiyor. Buralara taş koyup sınırı kapatın; açık kalan boşluk kimsenin alanına yazılmaz.`);
+  for (const a of e.atari) steps.push(`${colorTr(a.color)} ${pts(a.stones)} taş${a.stones.length > 1 ? 'larının' : 'ının'} tek nefesi kaldı (${coordName(a.liberty.x, a.liberty.y)}). Alınabilir ya da kurtarılabilir: önce bunu çözün.`);
+  steps.push(e.dead
+    ? `Rakip alanında yaşayamayacak taşlar var gibi görünüyor (${e.dead} taş). Onları almak için oynamanız gerekmez: sayımda motor ölü olarak önerir, siz onaylarsınız.`
+    : 'Rakip alanına girip yaşayabilecek bir yer kalmadıysa oyun bitmiştir.');
+  const done = !e.open.length && !e.atari.length;
+  return h('section', { class: `tn-card ${done ? 'tn-notice' : 'tn-warn tn-hints'} tn-endhint`, role: 'status' },
+    h('b', { text: mine ? 'Pas verdin. Sıra rakibinde.' : 'Rakibin pas verdi: oyunun bittiğini düşünüyor.' }),
+    h('p', { text: mine ? 'Rakibin de pas verirse sayım başlar; hamle yaparsa oyun sürer. Bu arada tahtayı birlikte kontrol edin:' : 'Sen de pas vermeden önce kontrol et:' }),
+    h('ol', { class: 'tn-steps' }, steps.map(s => h('li', { text: s }))),
+    h('p', { class: 'tn-note', text: done
+      ? (mine ? 'Sınırlar kapalı görünüyor.' : 'Sınırlar kapalı görünüyor. Sen de pas verirsen sayım başlar.')
+      : (mine ? 'Rakibin bu noktaları kapatabilir; sıra sana gelince sen de kapatabilirsin.' : 'Önce işaretli noktaları kapat, sonra pas ver. Kapattıktan sonra rakibin de pas verirse sayım başlar.') }));
+}
+
+/** Öğretmenin masa sohbetine tek dokunuşla yazabileceği iletiler. */
+const TEACHER_CHAT_PRESETS = [
+  'Merhaba, ben hakeminizim. Sizi izliyorum.',
+  'Sınırları kapatın, sonra ikiniz de pas verin.',
+  'Ölü taşları işaretleyip sayımı onaylayın.',
+  'Saati durdurdum, bekleyin.',
+  'Oyuna devam edin.',
+];
 
 /* ── Yönlendirme ── */
 
@@ -840,10 +896,17 @@ async function match(matchId) {
   const names = { black: h('span', { class: 'tn-pname' }), white: h('span', { class: 'tn-pname' }) };
   const avatars = { black: h('span', { class: 'tn-avatarslot' }), white: h('span', { class: 'tn-avatarslot' }) };
   const cards = {};
+  const teacherHere = session.read()?.role === 'teacher';
   for (const c of ['black', 'white']) {
+    // Öğretmen canlı izlerken oyuncu kartından o öğrenciye doğrudan mesaj başlatır.
+    const write = teacherHere ? btn('✉ Mesaj yaz', async () => {
+      const id = view?.[`${c}Id`];
+      if (!id) return;
+      if (await teacherMessageDialog(id, names[c].textContent)) status.textContent = `Mesaj ${names[c].textContent} adlı öğrenciye gitti.`;
+    }, 'tn-btn tn-ghost tn-small tn-pmsg') : null;
     cards[c] = h('div', { class: `tn-pcard tn-pcard-${c}` }, avatars[c], names[c],
       h('span', { class: 'tn-pcolor' }, h('span', { class: `tn-dot tn-dot-${c === 'black' ? 'b' : 'w'}`, 'aria-hidden': 'true' }), c === 'black' ? 'Siyah' : 'Beyaz'),
-      clocks[c]);
+      clocks[c], write);
   }
   const boardHost = h('div', { class: 'tn-boardhost' });
   const actions = h('div', { class: 'tn-actions' });
@@ -856,8 +919,17 @@ async function match(matchId) {
   const repliesSlot = h('div');
   status.after(repliesSlot);
 
-  const isTeacher = session.read()?.role === 'teacher';
+  const isTeacher = teacherHere;
   let autoReady = false;
+  // Öğretmenin sohbet taslağı: ekran her durumda yeniden çizilir, yazı kaybolmasın.
+  const tInput = h('input', { class: 'tn-input', maxlength: '200', 'aria-label': 'Masaya ileti', placeholder: 'Masaya kısa ileti yaz' });
+  const tSend = async text => {
+    if (!String(text).trim()) return;
+    err.textContent = '';
+    try { await api.teacherChat(matchId, String(text).trim()); if (text === tInput.value) tInput.value = ''; }
+    catch (e) { showError(err, e); }
+  };
+  tInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); tSend(tInput.value); } });
   const cmd = async (type, args = {}) => {
     if (busy) return;
     busy = true; err.textContent = '';
@@ -911,7 +983,8 @@ async function match(matchId) {
     renderBoard(boardHost, {
       grid: v.grid, size: v.size, lastMove: v.lastMove,
       dead: counting?.dead, blackArea: counting?.blackArea, whiteArea: counting?.whiteArea,
-      hints: counting?.issues && !counting.issues.complete ? [...counting.issues.open, ...counting.issues.atari.map(a => a.liberty)] : null,
+      hints: counting?.issues && !counting.issues.complete ? [...counting.issues.open, ...counting.issues.atari.map(a => a.liberty)]
+        : v.endHint ? [...v.endHint.open, ...v.endHint.atari.map(a => a.liberty)] : null,
       hoverColor: myTurn ? me : null,
       onTap: myTurn ? (x, y) => cmd('play', { x, y }) : v.phase === 'counting' && me ? (x, y) => cmd('markDead', { x, y }) : null,
       label: `Go tahtası, 9 × 9, ${v.moves.length} hamle${v.lastMove && !v.lastMove.pass ? `, son hamle ${colorTr(v.lastMove.color)} ${coordName(v.lastMove.x, v.lastMove.y)}` : ''}`,
@@ -937,10 +1010,16 @@ async function match(matchId) {
           h('p', { text: myTurn ? 'İlk hamleni yap: ondan sonra rakibinin süresi işler.' : 'Şu an rakibinin süresi işliyor.' }),
           h('p', { text: 'Süresi biterse sen kazanırsın. Beklemen yeterli; öğretmenine yazmana gerek yok, 10 dakika içinde gelmezse öğretmenin otomatik haber alır.' })));
       }
+      if (me && v.endHint) items.push(endHintCard(v, me));
       items.push(h('div', { class: 'tn-row' },
         btn('Pas', async () => {
           const theyPassed = v.lastMove?.pass && v.lastMove.color !== me;
-          if (await confirmDialog(theyPassed ? 'Rakibin pas verdi. Sen de pas verirsen oyun biter ve sayım başlar. Emin misin?' : 'Pas vermek istediğine emin misin? Sıra rakibine geçer.', 'Pas ver')) cmd('pass');
+          const open = v.endHint && (v.endHint.open.length || v.endHint.atari.length);
+          const text = theyPassed
+            ? (open ? `Rakibin pas verdi ama tahtada hâlâ işaretli noktalar var (${[...v.endHint.open, ...v.endHint.atari.map(a => a.liberty)].map(p => coordName(p.x, p.y)).join(', ')}). Sen de pas verirsen oyun biter ve sayım başlar. Emin misin?`
+              : 'Rakibin pas verdi. Sen de pas verirsen oyun biter ve sayım başlar; ölü taşları motor önerir, siz kontrol edersiniz. Emin misin?')
+            : 'Pas vermek istediğine emin misin? Oyunun bittiğini düşünüyorsan pas ver. Rakibin de pas verirse sayım başlar; hamle yaparsa oyun sürer.';
+          if (await confirmDialog(text, 'Pas ver')) cmd('pass');
         }, 'tn-btn', { disabled: !myTurn }),
         btn('Terk et', async () => { if (await confirmDialog('Oyunu terk etmek istediğine emin misin? Bu oyunu kaybedersin.', 'Terk et')) cmd('resign'); }, 'tn-btn tn-ghost'),
         btn(v.refereeRequested ? 'Hakeme yeniden yaz' : 'Hakem çağır', askReferee, 'tn-btn tn-ghost')));
@@ -949,6 +1028,13 @@ async function match(matchId) {
       const open = !!issues && !issues.complete;
       const pts = list => list.map(p => coordName(p.x, p.y)).join(', ');
       items.push(
+        counting.suggested && counting.deadVersion === 0 ? h('section', { class: 'tn-card tn-notice', role: 'status' },
+          h('b', { text: 'Sayım başladı.' }),
+          h('p', { text: `Sayım motoru ${counting.suggested} ölü taş önerdi; tahtada çarpıyla görünüyor. Yanlışsa taşa dokunarak değiştir.` }),
+          h('p', { text: 'Gölgeli noktalar kimin alanıysa onundur. Doğruysa "Sayımı onayla"ya dokun; ikiniz de onaylayınca maç biter.' }))
+        : counting.deadVersion === 0 ? h('section', { class: 'tn-card tn-notice', role: 'status' },
+          h('b', { text: 'Sayım başladı.' }),
+          h('p', { text: 'Sayım motoru ölü taş bulmadı. Rakip alanında yaşayamayacak taş varsa dokunarak işaretle; doğruysa "Sayımı onayla"ya dokun.' })) : null,
         open ? h('section', { class: 'tn-card tn-warn tn-hints', role: 'status' },
           h('b', { text: 'Alanlar sayım için henüz tamamlanmadı.' }),
           issues.open.length ? h('p', { text: `Turuncu noktalarda sınır açık (${pts(issues.open)}). Bu noktalar iki renge de değiyor; böyle sayılırsa oradaki boşluklar kimsenin alanına yazılmaz.` }) : null,
@@ -969,20 +1055,30 @@ async function match(matchId) {
 
   function drawChat() {
     const v = view;
-    if (isTeacher || !v) { chat.hidden = true; return; }
+    if (!v) { chat.hidden = true; return; }
     chat.hidden = false;
     const open = v.phase === 'playing' || v.phase === 'counting' || v.phase === 'review';
     const head = btn(`Sohbet${unread && !chatOpen ? ` · ${unread} yeni` : ''}`, () => { chatOpen = !chatOpen; if (chatOpen) unread = 0; drawChat(); }, 'tn-chattoggle', { 'aria-expanded': String(chatOpen) });
     const kids = [head];
     if (chatOpen) {
       if (!open) kids.push(h('p', { class: 'tn-note', text: v.phase === 'scheduled' ? 'Sohbet maç başlayınca açılır.' : 'Maç bitti; sohbet kapandı.' }));
-      else if (v.chatDisabled) kids.push(h('p', { class: 'tn-note', text: 'Öğretmen bu masanın sohbetini kapattı.' }));
-      const list = h('ol', { class: 'tn-msgs', 'aria-live': 'polite' }, (v.chat || []).map(m => h('li', { class: m.system ? 'tn-sys' : m.mine ? 'tn-mine' : 'tn-theirs' },
-        h('span', { class: 'tn-who', text: m.system ? 'Duyuru' : m.mine ? 'Sen' : v.opponent }),
+      else if (v.chatDisabled) kids.push(h('p', { class: 'tn-note', text: isTeacher ? 'Öğrencilerin sohbeti kapalı; siz yine yazabilirsiniz.' : 'Öğretmen bu masanın sohbetini kapattı.' }));
+      const who = m => (m.system ? 'Duyuru' : m.mine ? 'Sen' : m.teacher ? 'Öğretmen'
+        : isTeacher ? `${m.color === 1 ? 'Siyah' : 'Beyaz'} · ${(m.color === 1 ? v.blackNick : v.whiteNick) || ''}` : v.opponent);
+      const list = h('ol', { class: 'tn-msgs', 'aria-live': 'polite' }, (v.chat || []).map(m => h('li', { class: m.system ? 'tn-sys' : m.teacher && !m.mine ? 'tn-teacher' : m.mine ? 'tn-mine' : 'tn-theirs' },
+        h('span', { class: 'tn-who', text: who(m) }),
         h('span', { text: m.text }),
         h('time', { text: timeKey(m.at) }),
-        !m.system && !m.mine ? btn('Bildir', async () => { if (await confirmDialog('Bu iletiyi öğretmenine bildirmek istiyor musun? Rakibin bildirdiğini görmez.', 'Bildir')) { await api.report(matchId, m.seq, 'oyuncu bildirdi'); } }, 'tn-link') : null)));
+        !isTeacher && !m.system && !m.mine && !m.teacher ? btn('Bildir', async () => { if (await confirmDialog('Bu iletiyi öğretmenine bildirmek istiyor musun? Rakibin bildirdiğini görmez.', 'Bildir')) { await api.report(matchId, m.seq, 'oyuncu bildirdi'); } }, 'tn-link') : null)));
       kids.push(list);
+      if (isTeacher) {
+        if (v.phase !== 'finished') kids.push(h('div', { class: 'tn-phrases' }, TEACHER_CHAT_PRESETS.map(p => btn(p, () => tSend(p), 'tn-chip'))),
+          h('div', { class: 'tn-row' }, tInput, btn('Gönder', () => tSend(tInput.value), 'tn-btn tn-primary tn-small')),
+          h('p', { class: 'tn-note', text: 'İki oyuncu da sizin iletinizi "Öğretmen" adıyla görür. Öğrenciler hazır ifadelerle yazar.' }));
+        setTimeout(() => list.lastElementChild?.scrollIntoView({ block: 'nearest' }), 0);
+        fill(chat, ...kids);
+        return;
+      }
       if (open && !v.chatDisabled && !v.paused) {
         const phase = v.phase === 'review' ? 'counting' : v.phase;
         kids.push(h('div', { class: 'tn-phrases' }, v.phrases.filter(p => p.phases.includes(phase)).map(p => btn(p.text, async () => {
@@ -1655,6 +1751,9 @@ function teacherMatchActions(v, cmd, matchId, rs) {
     v.noShow ? h('p', { class: 'tn-error', text: `Gelmeyen: ${v.noShow.missing.map(colorTr).join(', ')}` }) : null,
     v.phase === 'scheduled' ? teacherTimeBox(v, matchId) : null,
     v.phase === 'playing' ? btn(v.paused ? 'Devam ettir' : 'Teknik nedenle duraklat', () => cmd(v.paused ? 'resume' : 'pause'), 'tn-btn') : null,
+    v.counting?.estimate ? h('section', { class: 'tn-card tn-notice' },
+      h('b', { text: `Sayım motoru: ${v.counting.estimate.winner === 'black' ? 'Siyah' : 'Beyaz'} ${num(v.counting.estimate.margin)} puan önde` }),
+      h('p', { class: 'tn-note', text: `Tahmin, işaretli ölü taşlar ve açık sınırların sahipliğiyle hesaplanır (Siyah ${num(v.counting.estimate.black)} · Beyaz ${num(v.counting.estimate.white)}, komi dahil). Kararı yalnız kolaylaştırır; sonucu oyuncuların onayı ya da sizin kararınız belirler.` })) : null,
     v.phase === 'counting' || v.phase === 'review' ? btn('Oyuna devam ettir', async () => {
       if (await confirmDialog('Sayım iptal edilip oyuncular kaldıkları yerden oynamaya devam etsin mi?', 'Oyuna devam ettir')) cmd('resumeGame', { note: 'öğretmen oyuna döndürdü' });
     }, 'tn-btn') : null,
