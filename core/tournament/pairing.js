@@ -9,13 +9,16 @@
  *   4. sonra renk dengesizliği en küçük,
  *   5. ilk turda mümkünse farklı şubeler,
  *   6. kalan eşitlikler kayıtlı kura tohumuyla.
+ * Önceki turda maçına gelmeyenler (`absent`) önce kendi aralarında eşleşir:
+ * gelen bir oyuncuyla eşleşmeleri puan farkından ağır cezalandırılır, aynı puanda
+ * bay da önce gelenlere verilir. Eşleşen kişi sayısı yine en yüksek tutulur.
  *
  * Kesin kurallar (kenar hiç oluşmaz): kendiyle, önceki rakiple, ortak saat
  * turlarında ortak saati olmayanla eşleşme. Ortak saati hiç olmayan oyuncu
  * bay almaz ve puan kaybetmez: `unpaired` listesinde öğretmene "Ek saat iste"
  * için döner. Kural sessizce esnetilmez.
  */
-import { maxWeightMatching } from './matching.js?v=2026-12-21.15';
+import { maxWeightMatching } from './matching.js?v=2026-12-21.16';
 
 /** Tohumlu RNG (mulberry32): aynı tohum aynı kura. */
 export function seededRandom(seed) {
@@ -59,7 +62,26 @@ export function checkFeasibility(playerCount, rounds) {
   return { ok: true };
 }
 
-const SCORE_W = 1000, COLOR_W = 10, SECTION_W = 5, PREF_W = 4, JITTER = 4, BYE_W = 1e6;
+const SCORE_W = 1000, COLOR_W = 10, SECTION_W = 5, PREF_W = 4, JITTER = 4, BYE_W = 1e6, ABSENT_W = 1e5;
+
+/**
+ * Önceki turda maçına gelmeyenler. Oyuncu maç sayfasında "hazır" demediyse ya da
+ * hiç komut vermediyse (hamle, pas, terk…) gelmemiş sayılır; öğretmenin "ikisi de
+ * kaybetti" (kazanansız hükmen) dediği masada iki oyuncu da gelmemiş sayılır.
+ * Maçı kazanan hiçbir zaman gelmemiş sayılmaz: 1. turda sayfa açılınca kendiliğinden
+ * "hazır" yazılmıyordu; rakibini bekleyip hükmen ya da süreden kazanan gelmiş sayılır.
+ * @param {Array<{blackId, whiteId, ready?:{black:boolean, white:boolean}|null, result?:{winnerId, reason}|null}>} matches
+ */
+export function noShowPlayers(matches = []) {
+  const out = new Set();
+  for (const m of matches) {
+    const bothLost = m.result && m.result.reason === 'forfeit' && m.result.winnerId == null;
+    const won = id => m.result?.winnerId != null && m.result.winnerId === id;
+    if (bothLost || (!m.ready?.black && !won(m.blackId))) out.add(m.blackId);
+    if (bothLost || (!m.ready?.white && !won(m.whiteId))) out.add(m.whiteId);
+  }
+  return [...out];
+}
 
 /**
  * @param {object} p
@@ -70,8 +92,10 @@ const SCORE_W = 1000, COLOR_W = 10, SECTION_W = 5, PREF_W = 4, JITTER = 4, BYE_W
  * @param {ReturnType<typeof buildHistory>} p.history
  * @param {boolean} p.slotMode              ilk iki turda true: yalnız ortak saatli çiftler
  * @param {string|number} p.seed
+ * @param {string[]} [p.absent]             önceki turda maçına gelmeyenler: önce kendi aralarında
  */
-export function pairRound({ round, players, points = {}, history = buildHistory(), slotMode = false, seed = 1 }) {
+export function pairRound({ round, players, points = {}, history = buildHistory(), slotMode = false, seed = 1, absent = [] }) {
+  const away = new Set(absent);
   const ptsOf = id => (points instanceof Map ? points.get(id) : points[id]) || 0;
   const rnd = seededRandom(`${seed}:${round}`);
   const ids = players.map(p => p.id);
@@ -96,7 +120,8 @@ export function pairRound({ round, players, points = {}, history = buildHistory(
       const colorCost = Math.sign(ba) === Math.sign(bb) && ba !== 0 ? Math.min(Math.abs(ba), Math.abs(bb)) : 0;
       const sectionCost = round === 1 && a.section === b.section ? 1 : 0;
       const prefCost = slots.length ? rankSum(a, b, slots[0]) : 0;
-      const cost = diff * diff * SCORE_W + colorCost * COLOR_W + sectionCost * SECTION_W + prefCost * PREF_W + jitter[i * n + j];
+      const mixCost = away.has(a.id) !== away.has(b.id) ? 1 : 0;
+      const cost = mixCost * ABSENT_W + diff * diff * SCORE_W + colorCost * COLOR_W + sectionCost * SECTION_W + prefCost * PREF_W + jitter[i * n + j];
       candidates.push({ i, j, cost, slots, ranks: slots.map(s => rankSum(a, b, s)) });
     }
   }
@@ -111,7 +136,7 @@ export function pairRound({ round, players, points = {}, history = buildHistory(
   if (pairable.length % 2 === 1) {
     let eligible = pairable.filter(i => !history.byes.has(players[i].id));
     if (!eligible.length) eligible = pairable; // herkes bay geçtiyse: öğretmene not düşülür
-    for (const i of eligible) byeEdges.push({ i, cost: ptsOf(players[i].id) * BYE_W + jitter[i * n + i] });
+    for (const i of eligible) byeEdges.push({ i, cost: ptsOf(players[i].id) * BYE_W + (away.has(players[i].id) ? 2 * ABSENT_W : 0) + jitter[i * n + i] });
   }
 
   const allCosts = [...candidates.map(c => c.cost), ...byeEdges.map(e => e.cost), 0];
@@ -163,5 +188,6 @@ export function pairRound({ round, players, points = {}, history = buildHistory(
   if (stranded.length) reasons.push({ code: 'NO_COMPLETE_MATCHING', players: stranded });
   if (bye && history.byes.has(bye)) reasons.push({ code: 'REPEATED_BYE', players: [bye] });
 
-  return { round, slotMode, pairs: result, bye, unpaired, reasons };
+  const absentIds = ids.filter(id => away.has(id));
+  return { round, slotMode, pairs: result, bye, unpaired, reasons, absent: absentIds };
 }

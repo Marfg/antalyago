@@ -11,8 +11,8 @@
  * aynı masalar döner, kopya oluşmaz. Sonuçlar maç kimliğiyle tutulur: kesinti
  * sonrası tekrar gönderim ikinci kez puan yazmaz.
  */
-import { pairRound, buildHistory, checkFeasibility } from './pairing.js?v=2026-12-21.15';
-import { computeStandings } from './standings.js?v=2026-12-21.15';
+import { pairRound, buildHistory, checkFeasibility } from './pairing.js?v=2026-12-21.16';
+import { computeStandings } from './standings.js?v=2026-12-21.16';
 
 const no = (reason, extra = {}) => ({ ok: false, reason, ...extra });
 
@@ -32,7 +32,7 @@ export function currentStandings(t, playerIds) {
  * Tur taslağı. Katılımcılar ve uygunlukları bu anda dondurulur.
  * @param {Array<{id, section, slots?}>} participants  onaylı aktif katılımcılar
  */
-export function draftRound(t, { participants, seed, now }) {
+export function draftRound(t, { participants, seed, now, absent = [] }) {
   if (t.status === 'final') return no('TOURNAMENT_FINAL');
   const last = lastRound(t);
   if (last && last.status === 'published') return no('PREVIOUS_ROUND_OPEN');
@@ -43,7 +43,7 @@ export function draftRound(t, { participants, seed, now }) {
   const standings = computeStandings(playerIds.concat(knownPlayers(t).filter(id => !playerIds.includes(id))), [...t.results.values()], allByes(t));
   const points = Object.fromEntries(standings.map(r => [r.id, r.points]));
   const slotMode = no_ <= t.config.rules.slotRounds;
-  const pairing = pairRound({ round: no_, players: participants, points, history: buildHistory(allGames(t), allByes(t)), slotMode, seed });
+  const pairing = pairRound({ round: no_, players: participants, points, history: buildHistory(allGames(t), allByes(t)), slotMode, seed, absent });
   const draft = {
     no: no_,
     status: 'draft',

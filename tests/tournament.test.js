@@ -10,7 +10,7 @@ import { BLACK, WHITE, createBoard, tryMove, commitMove, areaScore, decideByScor
 import { createClock, startClock, chargeTurn } from '../core/tournament/clock.js';
 import { createMatch, applyCommand, tick, publicView, rebuildBoard, resultRecord, nextAlarm, correctResult } from '../core/tournament/match.js';
 import { maxWeightMatching } from '../core/tournament/matching.js';
-import { pairRound, buildHistory, checkFeasibility, seededRandom } from '../core/tournament/pairing.js';
+import { pairRound, buildHistory, checkFeasibility, seededRandom, noShowPlayers } from '../core/tournament/pairing.js';
 import { computeStandings, standingsCsv } from '../core/tournament/standings.js';
 import { createTournament, draftRound, publishRound, recordResult, closeRound, currentStandings, previewCorrection, applyCorrection } from '../core/tournament/rounds.js';
 import { validateRegistration, validateIdentity, createRegistry, registerEntry, assignNickname, changeAnimal, ANIMALS, rulesSummary, parseRoster, sameName, namesMatch, nameCheckForm, editDistance } from '../core/tournament/registration.js';
@@ -214,6 +214,49 @@ test('saat tercih sırası: ortak saatlerden ikisinin de üst sıradaki seçilir
   assert.equal(r.pairs[0].slot, 's3', 'ikisinin de 1. tercihi');
   const r2 = pairRound({ round: 1, players: [{ id: 'a', section: '5-A', slots: ['s1', 's2', 's3'] }, { id: 'b', section: '6-A', slots: ['s2', 's3', 's1'] }], slotMode: true, seed: 1 });
   assert.equal(r2.pairs[0].slot, 's2', 'sıra toplamı en küçük (2. + 1. tercih)');
+});
+
+test('gelmeyenler: "hazır" demeyen ve kazanansız hükmen masadaki oyuncular', () => {
+  const ids = noShowPlayers([
+    { blackId: 'a', whiteId: 'b', ready: { black: true, white: true }, result: { winnerId: 'a', reason: 'score' } },
+    { blackId: 'c', whiteId: 'd', ready: { black: true, white: false }, result: { winnerId: 'c', reason: 'forfeit' } },
+    { blackId: 'e', whiteId: 'f', ready: { black: false, white: false }, result: { winnerId: 'f', reason: 'timeout' } },
+    { blackId: 'g', whiteId: 'h', ready: { black: true, white: true }, result: { winnerId: null, reason: 'forfeit' } },
+    { blackId: 'i', whiteId: 'j', ready: null, result: null },
+    // 1. tur: beyaz sayfayı açıp bekledi ama "hazır" kaydı yok; siyahın süresi bitti → beyaz gelmiş sayılır.
+    { blackId: 'k', whiteId: 'l', ready: { black: false, white: false }, result: { winnerId: 'l', reason: 'timeout' } },
+  ]);
+  assert.deepEqual(ids.sort(), ['d', 'e', 'g', 'h', 'i', 'j', 'k']);
+});
+
+test('2. tur: önceki turda gelmeyenler önce kendi aralarında eşleşir; bay gelenlere', () => {
+  const P = (id, k) => ({ id, section: SECTIONS[k % SECTIONS.length] });
+  // Hepsi 0 puan: puan tek başına gelmeyenleri gelenlerden ayıramaz.
+  const players = ['a', 'b', 'c', 'd', 'e', 'f'].map(P);
+  for (let seed = 1; seed <= 20; seed++) {
+    const without = pairRound({ round: 2, players, seed });
+    const r = pairRound({ round: 2, players, seed, absent: ['a', 'b', 'c', 'd'] });
+    assert.equal(r.pairs.length, 3);
+    const away = new Set(['a', 'b', 'c', 'd']);
+    for (const p of r.pairs) assert.equal(away.has(p.blackId), away.has(p.whiteId), `tohum ${seed}: karışık masa`);
+    assert.deepEqual(r.absent.sort(), ['a', 'b', 'c', 'd']);
+    assert.equal(without.pairs.length, 3);
+  }
+  // Tek sayıda gelmeyen: bay gelen birine verilir, bir gelmeyen gelenle eşleşir.
+  const five = ['a', 'b', 'c', 'd', 'e'].map(P);
+  for (let seed = 1; seed <= 20; seed++) {
+    const r = pairRound({ round: 2, players: five, seed, absent: ['a', 'b', 'c'] });
+    assert.ok(['d', 'e'].includes(r.bye), `tohum ${seed}: bay gelmeyene gitti (${r.bye})`);
+    assert.equal(r.pairs.filter(p => ['a', 'b', 'c'].includes(p.blackId) && ['a', 'b', 'c'].includes(p.whiteId)).length, 1);
+  }
+  // Ortak saat kuralı esnemez: gelmeyenlerin ortak saati yoksa gelenlerle eşleşirler, kimse dışarıda kalmaz.
+  const slotted = [
+    { id: 'a', section: '5-A', slots: ['s1'] }, { id: 'b', section: '5-B', slots: ['s2'] },
+    { id: 'c', section: '6-A', slots: ['s1'] }, { id: 'd', section: '6-B', slots: ['s2'] },
+  ];
+  const r = pairRound({ round: 2, players: slotted, slotMode: true, seed: 3, absent: ['a', 'b'] });
+  assert.equal(r.pairs.length, 2);
+  assert.deepEqual(r.unpaired, []);
 });
 test('saat tercih sırası eşleşmeyi de etkiler: ikisinin de 1. tercihi ortak olan çift öne geçer', () => {
   const players = [
