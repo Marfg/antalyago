@@ -16,15 +16,15 @@
  * şifrelenir (core/tournament/seal.js). Öğretmen paneli sunucudan gelen
  * jetonları kendi tarayıcısında çözer; sunucu adları hiç görmez.
  */
-import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.11';
-import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.11';
-import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.11';
-import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.11';
-import { renderBoard, coordName } from './board.js?v=2026-12-21.11';
-import { avatar, animalPicker } from './avatar.js?v=2026-12-21.11';
-import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.11';
-import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.11';
-import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.11';
+import { createClient, session, myName, ApiError } from '../../adapters/tournament/client.js?v=2026-12-21.12';
+import { loadTeacherKey, saveTeacherKey, clearTeacherKey } from '../../adapters/tournament/keystore.js?v=2026-12-21.12';
+import { seal, isSealed, generateTeacherKeys, wrapPrivateKey, unwrapPrivateKey, revealDeep, revealText, MIN_PASSPHRASE } from '../../core/tournament/seal.js?v=2026-12-21.12';
+import { validateIdentity, parseRoster, sameName, ANIMALS } from '../../core/tournament/registration.js?v=2026-12-21.12';
+import { renderBoard, coordName } from './board.js?v=2026-12-21.12';
+import { avatar, animalPicker } from './avatar.js?v=2026-12-21.12';
+import { rebuildBoard } from '../../core/tournament/match.js?v=2026-12-21.12';
+import { MSG_KINDS, NOTE_MAX, validateMessage } from '../../core/tournament/messages.js?v=2026-12-21.12';
+import { istToMs, istDay } from '../../core/tournament/timeDeal.js?v=2026-12-21.12';
 
 const api = createClient();
 const root = document.getElementById('tn-app');
@@ -342,7 +342,7 @@ function stageBox(loggedIn) {
     registration: ['Kayıtlar açık', `Kayıt ol ve ${info.rules.slotPicks || 3} uygun saatini işaretle.${st.nextSlot ? ` İlk maç saatleri ${when(st.nextSlot)} itibarıyla başlıyor.` : ''}`],
     pairing: ['Kayıtlar sona erdi', `Eşleşmeler hazırlanıyor. ${login} saatlerini kontrol edebilirsin.`],
     roundLive: [`${st.round}. tur sürüyor`, `Eşleşmeler açıklandı${st.firstGame ? ` (maçlar ${when(st.firstGame)}${st.lastGame && st.lastGame !== st.firstGame ? ` – ${when(st.lastGame)}` : ''})` : ''}. ${login} rakibini ve maç saatini gör.`],
-    betweenRounds: [`${st.round}. tur bitti`, st.nextRoundOpen ? `${st.nextRound}. turun günleri açıldı! ${login} ${info.rules.slotPicks || 3} uygun saatini işaretle.` : `${st.nextRound}. turun günleri yakında açıklanacak.`],
+    betweenRounds: [`${st.round}. tur bitti`, (st.nextRoundOpen ? `${st.nextRound}. turun günleri açıldı! ${login} ${info.rules.slotPicks || 3} uygun saatini işaretle.` : `${st.nextRound}. turun günleri yakında açıklanacak.`) + (st.lateRegistration ? ` Henüz kayıt olmadıysan ${st.nextRound}. tur için son kayıt hakkın var: "Turnuvaya kayıt ol"a dokun.` : '')],
     final: ['Turnuva tamamlandı', 'Tüm turlar oynandı. Sıralamanı oyuncu kartında görebilirsin.'],
   }[st.kind] || ['', ''];
   return h('section', { class: `tn-card tn-stage tn-stage-${st.kind}`, role: 'status' },
@@ -387,7 +387,7 @@ const draft = (() => {
   return { name: '', schoolNo: '', section: '', avail: {} };
 })();
 /** Saati açılmış turlar (öğretmen her turdan sonra sonraki turun günlerini açar). */
-const openRounds = () => Object.keys(info.slots || {}).map(Number).filter(r => (info.slots[r] || []).length).sort((a, b) => a - b);
+const openRounds = () => Object.keys(info.slots || {}).map(Number).filter(r => (info.slots[r] || []).length && r >= (info.lateRound || 1)).sort((a, b) => a - b);
 const availOf = r => (draft.avail[r] ||= { slots: [], noneFit: false });
 /** Bir tur için kaç saat seçilmeli: kural 3; öğretmen daha az saat açtıysa o kadar. */
 const picksNeeded = r => Math.min(info.rules?.slotPicks || 3, (info.slots[r] || []).length);
@@ -1264,6 +1264,7 @@ async function teacherRoster(body, show = 'all') {
     } catch (e) { showError(err, e); save.disabled = false; }
   }, 'tn-btn tn-primary');
   fill(body,
+    lateRegistrationBox(d, body),
     h('section', { class: `tn-card${d.total ? '' : ' tn-warn'}` },
       h('h2', { text: 'Öğrenci listesi' }),
       h('p', { class: 'tn-big-text', text: d.total ? `Listede ${d.total} öğrenci · ${reg} tanesi kayıt oldu` : 'Henüz liste yok. Liste yüklenmeden kayıt açılmaz.' }),
@@ -1282,7 +1283,42 @@ async function teacherRoster(body, show = 'all') {
           btn(l, () => teacherRoster(body, k), `tn-chip${show === k ? ' on' : ''}`, { 'aria-pressed': String(show === k) }))),
       h('div', { class: 'tn-scroll' }, h('table', { class: 'tn-table' },
         h('thead', {}, h('tr', {}, ['Ad soyad', 'Okul no', 'Kayıt'].map(t => h('th', { text: t })))),
-        h('tbody', {}, list.map(e => h('tr', {}, h('td', { text: e.name }), h('td', { text: e.schoolNo }), h('td', { text: e.registered ? '✓ kayıtlı' : '—' }))))))) : null);
+        h('tbody', {}, list.map(e => h('tr', {}, h('td', { text: e.name }), h('td', { text: e.schoolNo }), h('td', { text: e.registered ? (e.lateRound ? `✓ kayıtlı (${e.lateRound}. turdan)` : '✓ kayıtlı') : '—' }))))))) : null);
+}
+
+/**
+ * Turlar arasında, listedeki ama kaydolmamış öğrencilere sonraki tur için
+ * kayıt hakkı. Sonraki turun eşleşmesi yayınlanınca kayıt kendiliğinden kapanır.
+ */
+function lateRegistrationBox(d, body) {
+  if (!d.rulesLocked || !d.total) return null;
+  const missing = d.entries.filter(e => !e.registered).length;
+  const late = d.entries.filter(e => e.lateRound && e.lateRound === d.lateRound).length;
+  const err = errorBox();
+  const toggle = async open => {
+    try { await T.setLateRegistration(open); info = await api.info(); await teacherRoster(body); }
+    catch (e) { showError(err, e); }
+  };
+  if (d.lateRound) {
+    return h('section', { class: 'tn-card tn-ok-card tn-late' },
+      h('h2', { text: `✓ ${d.lateRound}. tur için yeni kayıt açık` }),
+      h('p', { text: `Listede olup henüz kaydolmamış ${missing} öğrenci kayıt olabilir.${late ? ` Şimdiye kadar ${late} öğrenci yeni kayıt oldu.` : ''}` }),
+      h('p', { class: 'tn-note', text: `Yeni kaydolanlar ${d.lateRound}. turdan itibaren 0 puanla başlar. ${d.lateRound}. turun eşleşmesini yayınladığınızda kayıt kendiliğinden kapanır; eşleşmeyi kayıtlar bitince oluşturun.` }),
+      h('div', { class: 'tn-row' }, btn('Yeni kaydı kapat', () => toggle(false), 'tn-btn')), err);
+  }
+  if (!d.lateCandidate) {
+    return h('section', { class: 'tn-card tn-late' },
+      h('h2', { text: 'Sonraki tur için yeni kayıt' }),
+      h('p', { class: 'tn-note', text: 'Yeni kayıt yalnız bir tur kapandıktan sonra, sonraki turun eşleşmesi yayınlanmadan açılabilir.' }));
+  }
+  return h('section', { class: 'tn-card tn-late' },
+    h('h2', { text: `${d.lateCandidate}. tur için yeni kayıt` }),
+    h('p', { text: `Listede olup henüz kaydolmamış ${missing} öğrenci var. Kaydı açarsanız ${d.lateCandidate}. turdan itibaren 0 puanla katılabilirler.` }),
+    h('p', { class: 'tn-note', text: `Yalnız listedeki okul numaraları kayıt olabilir. ${d.lateCandidate}. turun eşleşmesini yayınladığınızda kayıt kendiliğinden kapanır.` }),
+    h('div', { class: 'tn-row' }, btn(`${d.lateCandidate}. tur için yeni kayıt aç`, async () => {
+      if (!(await confirmDialog(`${d.lateCandidate}. tur için yeni kayıt açılsın mı? Kaydolmamış ${missing} öğrenci kayıt olabilecek.`, 'Kaydı aç'))) return;
+      toggle(true);
+    }, 'tn-btn tn-primary')), err);
 }
 
 async function teacherEntries(body, filter = '') {
